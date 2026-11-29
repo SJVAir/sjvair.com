@@ -13,7 +13,9 @@ from django.test import TestCase
 
 from camp.apps.entries import models as entry_models
 from camp.apps.monitors.cimis.models import CIMIS
-from camp.apps.monitors.cimis.restamp import RestampResult, ShortAnswer, delete_window, restamp_station
+from camp.apps.monitors.cimis.restamp import (
+    MAX_CHUNK_DAYS, RestampResult, ShortAnswer, delete_window, is_boundary, plan_chunks, restamp_station,
+)
 from camp.apps.monitors.models import LatestEntry, Monitor
 from camp.utils.datetime import localtime
 
@@ -419,3 +421,39 @@ class RestampCommandTests(TestCase):
 
         assert all_rows(monitor) == before
         assert 'dry run' in out.getvalue().lower()
+
+
+class ChunkPlanTests(TestCase):
+    def test_boundaries_are_pdt_month_firsts(self):
+        for year in range(2022, 2027):
+            for month in range(4, 12):
+                assert is_boundary(date(year, month, 1)), (year, month)
+            for month in (12, 1, 2, 3):
+                assert not is_boundary(date(year, month, 1)), (year, month)
+            assert not is_boundary(date(year, 6, 15))
+
+    def test_each_winter_is_one_chunk(self):
+        chunks = plan_chunks(date(2022, 1, 1), date(2026, 11, 28))
+        assert (date(2022, 11, 1), date(2023, 3, 31)) in chunks
+        assert (date(2023, 11, 1), date(2024, 3, 31)) in chunks
+
+    def test_first_chunk_starting_in_winter_runs_to_march_31(self):
+        chunks = plan_chunks(date(2025, 11, 20), date(2026, 11, 28))
+        assert chunks[0] == (date(2025, 11, 20), date(2026, 3, 31))
+        assert chunks[-1] == (date(2026, 11, 1), date(2026, 11, 28))
+
+    def test_chunks_cover_every_date_once(self):
+        today = date(2026, 11, 28)
+        for start in (date(2022, 1, 1), date(2025, 12, 18)):
+            chunks = plan_chunks(start, today)
+            assert chunks[0][0] == start
+            assert chunks[-1][1] == today
+            for (_, end), (next_start, _) in zip(chunks, chunks[1:]):
+                assert next_start == end + timedelta(days=1)
+            for first, last in chunks:
+                assert (last - first).days + 1 <= MAX_CHUNK_DAYS
+
+    def test_plan_through_2022_has_the_expected_count(self):
+        chunks = plan_chunks(date(2022, 1, 1), date(2026, 11, 28))
+        assert len(chunks) == 41
+        assert max((last - first).days + 1 for first, last in chunks) == 152

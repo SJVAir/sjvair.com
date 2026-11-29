@@ -5,7 +5,7 @@ hour (CIMIS.parse_timestamp), replacing rows stamped the old way
 '''
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 import sentry_sdk
 
@@ -32,6 +32,46 @@ class RestampResult:
     deleted_by_type: dict = field(default_factory=dict)
     # Malformed records skipped, as the live ingest skips them.
     skipped: int = 0
+
+
+# CIMIS answers at most 5,020 station-hours per request: 209 days of 24 hours.
+MAX_CHUNK_DAYS = 209
+
+
+def is_boundary(day):
+    '''
+    A date a chunk may start on: a month 1st whose 00:00 Pacific is PDT. Under
+    PDT the old and new stamps name the same instant, so no row straddles it.
+    '''
+    if day.day != 1:
+        return False
+    midnight = datetime.combine(day, time.min, tzinfo=settings.DEFAULT_TIMEZONE)
+    return midnight.utcoffset() == timedelta(hours=-7)
+
+
+def chunk_end(start, today):
+    '''The day before the first boundary after start, capped at today.'''
+    day = start
+    while True:
+        day = date(day.year + (day.month == 12), day.month % 12 + 1, 1)
+        if day > today:
+            end = today
+            break
+        if is_boundary(day):
+            end = day - timedelta(days=1)
+            break
+    assert (end - start).days + 1 <= MAX_CHUNK_DAYS
+    return end
+
+
+def plan_chunks(start, today):
+    '''Consecutive (start, end) pairs covering start through today.'''
+    chunks = []
+    while start <= today:
+        end = chunk_end(start, today)
+        chunks.append((start, end))
+        start = end + timedelta(days=1)
+    return chunks
 
 
 class ShortAnswer(Exception):
