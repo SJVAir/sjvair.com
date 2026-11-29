@@ -5,7 +5,8 @@ hour (CIMIS.parse_timestamp), replacing rows stamped the old way
 '''
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
+from time import perf_counter
 
 import sentry_sdk
 
@@ -32,6 +33,24 @@ class RestampResult:
     deleted_by_type: dict = field(default_factory=dict)
     # Malformed records skipped, as the live ingest skips them.
     skipped: int = 0
+
+
+@dataclass
+class ChunkResult:
+    start: date
+    end: date
+    labels: int
+    deleted: int
+    written: int
+    skipped: int
+    # Rows in the delete window, by entry type.
+    deleted_by_type: dict
+    fetch_seconds: float = 0.0
+    write_seconds: float = 0.0
+
+
+class TodayMoved(Exception):
+    '''Pacific midnight passed since the chunk was planned; re-plan it.'''
 
 
 # CIMIS answers at most 5,020 station-hours per request: 209 days of 24 hours.
@@ -179,6 +198,108 @@ def rebuild_latest_entries(monitor):
 
 def today():
     return localtime().date()
+
+
+UNIQUE_FIELDS = ['monitor', 'timestamp', 'sensor', 'stage', 'processor']
+
+
+def build_rows(monitor, records):
+    '''
+    The entries the live ingest would save for these records, keyed by entry
+    model and UTC timestamp; a repeated label keeps its last reading, as the
+    live upsert would. A malformed record is skipped and counted, keeping the
+    readings it yielded before the error, as handle_payload keeps the entries
+    it already saved.
+    '''
+    rows = {EntryModel: {} for EntryModel in CIMIS.ENTRY_CONFIG}
+    skipped = 0
+    for record in records:
+        try:
+            for EntryModel, timestamp, value in monitor.readings(record):
+                timestamp = timestamp.astimezone(dt_timezone.utc)
+                # The raw value, as create_entry passes it: the column's own
+                # save path rounds it the same way for both.
+                rows[EntryModel][timestamp] = monitor.initialize_entry(EntryModel, timestamp=timestamp, value=value)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            sentry_sdk.capture_exception()
+            skipped += 1
+    return rows, skipped
+
+
+def window_querysets(monitor, start, end):
+    window_start, window_end = delete_window(monitor, start, end)
+    return {
+        EntryModel: EntryModel.objects.filter(
+            monitor_id=monitor.pk,
+            timestamp__gte=window_start,
+            timestamp__lte=window_end,
+        )
+        for EntryModel in CIMIS.ENTRY_CONFIG
+    }
+
+
+def count_window(monitor, start, end):
+    '''Rows in the delete window of [start, end], by entry type.'''
+    return {
+        EntryModel.entry_type: qs.count()
+        for EntryModel, qs in window_querysets(monitor, start, end).items()
+    }
+
+
+def write_chunk(monitor, start, end, records, today_is=None):
+    '''
+    Replace the station's rows in the delete window of [start, end] with the
+    rows built from `records`, in one transaction. With `today_is`, a Pacific
+    date that moved past it raises TodayMoved and nothing is written.
+    '''
+    rows, skipped = build_rows(monitor, records)
+    window_start, window_end = delete_window(monitor, start, end)
+    querysets = window_querysets(monitor, start, end)
+    entry_types = [EntryModel.entry_type for EntryModel in CIMIS.ENTRY_CONFIG]
+
+    deleted_by_type = {}
+    written = 0
+    began = perf_counter()
+    with transaction.atomic():
+        if today_is is not None and today() > today_is:
+            raise TodayMoved(f'today moved past {today_is.isoformat()}')
+
+        for EntryModel, qs in querysets.items():
+            # CIMIS writes only RAW rows, so normally nothing points here;
+            # clear it as on_delete=SET_NULL would.
+            EntryModel.objects.filter(origin__in=qs).update(origin=None)
+            # One DELETE statement: Django's collector (qs.delete()) loads
+            # every row into memory and deletes them in batches.
+            deleted_by_type[EntryModel.entry_type] = qs._raw_delete(qs.db)
+
+        for EntryModel, entries in rows.items():
+            if not entries:
+                continue
+            # A row the live ingest committed into the window after the
+            # delete is updated rather than aborting the chunk.
+            EntryModel.objects.bulk_create(
+                entries.values(),
+                batch_size=1000,
+                update_conflicts=True,
+                unique_fields=UNIQUE_FIELDS,
+                update_fields=['value', 'modified'],
+            )
+            written += len(entries)
+
+        latest_in_window = LatestEntry.objects.filter(
+            monitor_id=monitor.pk,
+            entry_type__in=entry_types,
+            timestamp__gte=window_start,
+            timestamp__lte=window_end,
+        ).exists()
+        if latest_in_window:
+            rebuild_latest_entries(monitor)
+
+    return ChunkResult(
+        start=start, end=end, labels=len(records),
+        deleted=sum(deleted_by_type.values()), written=written, skipped=skipped,
+        deleted_by_type=deleted_by_type, write_seconds=perf_counter() - began,
+    )
 
 
 def restamp_station(monitor: CIMIS, dry_run: bool, api: CIMISAPI | None = None) -> RestampResult:

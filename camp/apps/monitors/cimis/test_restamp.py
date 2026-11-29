@@ -7,14 +7,17 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from django.contrib.gis.geos import Point
+from django.db.models.query import QuerySet
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
 
 from camp.apps.entries import models as entry_models
 from camp.apps.monitors.cimis.models import CIMIS
+from camp.apps.monitors.cimis import restamp
 from camp.apps.monitors.cimis.restamp import (
-    MAX_CHUNK_DAYS, RestampResult, ShortAnswer, delete_window, is_boundary, plan_chunks, restamp_station,
+    MAX_CHUNK_DAYS, ChunkResult, RestampResult, ShortAnswer, TodayMoved, count_window, delete_window,
+    is_boundary, plan_chunks, restamp_station, write_chunk,
 )
 from camp.apps.monitors.models import LatestEntry, Monitor
 from camp.utils.datetime import localtime
@@ -457,3 +460,226 @@ class ChunkPlanTests(TestCase):
         chunks = plan_chunks(date(2022, 1, 1), date(2026, 11, 28))
         assert len(chunks) == 41
         assert max((last - first).days + 1 for first, last in chunks) == 152
+
+
+def chunk_records(start, end, station='2', temp_offset=0):
+    '''Every label from start to end, as the API answers them.'''
+    records = []
+    day = start
+    while day <= end:
+        for hour in HOURS:
+            record = make_record(day, hour, station=station)
+            record['HlyAirTmp']['Value'] = f"{float(record['HlyAirTmp']['Value']) + temp_offset:.1f}"
+            records.append(record)
+        day += timedelta(days=1)
+    return records
+
+
+def new_rows(monitor, records, EntryModel=entry_models.Temperature, field='HlyAirTmp'):
+    return {
+        (monitor.parse_timestamp(record), Decimal(record[field]['Value']).quantize(Decimal('0.1')))
+        for record in records
+    }
+
+
+def latest(monitor):
+    return set(LatestEntry.objects.filter(monitor=monitor).values_list('entry_type', 'entry_id', 'timestamp'))
+
+
+class WriteChunkTests(TestCase):
+    def setUp(self):
+        self.monitor = make_station('2')
+
+    def full_rows(self, monitor):
+        return {
+            EntryModel: set(
+                (timestamp, value, position.ewkt, location, sensor, stage, processor)
+                for timestamp, value, position, location, sensor, stage, processor in (
+                    EntryModel.objects
+                    .filter(monitor_id=monitor.pk)
+                    .values_list('timestamp', 'value', 'position', 'location', 'sensor', 'stage', 'processor')
+                )
+            )
+            for EntryModel in CIMIS.ENTRY_CONFIG
+        }
+
+    def test_rows_match_handle_payload(self):
+        other = make_station('5')
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        records = chunk_records(days[0], days[1])
+        for record in records:
+            record['HlyVapPres'] = {'Value': '1.234', 'Qc': ' '}
+        records[0]['HlyAirTmp']['Qc'] = 'N'
+        records[1]['HlyVapPres']['Value'] = '8460'
+        # Half-way values round the way the column's save path rounds them.
+        records[5]['HlyVapPres']['Value'] = '1.225'
+        records[6]['HlyVapPres']['Value'] = '1.235'
+        records[2]['HlyAirTmp']['Value'] = ''
+        del records[3]['HlyRelHum']
+        # Temperature is read, then the string fails: AttributeError.
+        records[4]['HlyRelHum'] = 'broken'
+        # A label answered twice: the last one wins.
+        repeat = make_record(days[1], '1200', temp=99.9)
+        repeat['HlyVapPres'] = {'Value': '2.5', 'Qc': ' '}
+        records.append(repeat)
+
+        for record in records:
+            try:
+                self.monitor.handle_payload(record)
+            except (KeyError, ValueError, TypeError, AttributeError):
+                pass
+
+        with patch('camp.apps.monitors.cimis.restamp.sentry_sdk.capture_exception') as capture:
+            result = write_chunk(other, days[0], days[1], records)
+
+        assert result.skipped == 1
+        assert capture.call_count == 1
+        expected = self.full_rows(self.monitor)
+        assert expected[entry_models.Temperature]
+        assert self.full_rows(other) == expected
+        broken_stamp = self.monitor.parse_timestamp(records[4])
+        assert entry_models.Temperature.objects.filter(monitor_id=other.pk, timestamp=broken_stamp).exists()
+        assert not entry_models.Humidity.objects.filter(monitor_id=other.pk, timestamp=broken_stamp).exists()
+
+    def test_write_chunk_replaces_legacy_rows(self):
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        stored = store_legacy(self.monitor, days)
+        records = chunk_records(days[0], days[1], temp_offset=1)
+        counted = count_window(self.monitor, days[0], days[1])
+
+        result = write_chunk(self.monitor, days[0], days[1], records)
+
+        assert isinstance(result, ChunkResult)
+        assert (result.start, result.end) == (days[0], days[1])
+        assert result.labels == 48
+        assert result.deleted == stored
+        assert result.deleted_by_type == counted
+        assert counted['temperature'] == 48 and counted['humidity'] == 48
+        assert result.written == 96
+        assert result.skipped == 0
+        assert rows(self.monitor) == new_rows(self.monitor, records)
+
+    def test_rewriting_a_chunk_is_a_no_op(self):
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        store_legacy(self.monitor, days)
+        records = chunk_records(days[0], days[1], temp_offset=1)
+
+        first_result = write_chunk(self.monitor, days[0], days[1], records)
+        first = all_rows(self.monitor)
+        second_result = write_chunk(self.monitor, days[0], days[1], records)
+
+        assert all_rows(self.monitor) == first
+        assert second_result.deleted == first_result.written == 96
+        assert second_result.written == 96
+        assert entry_models.Temperature.objects.filter(monitor_id=self.monitor.pk).count() == 48
+
+    def test_fall_back_boundary_and_spring_forward_collision(self):
+        fall = (date(2026, 11, 1), date(2026, 11, 3))
+        spring = (date(2025, 3, 8), date(2025, 3, 10))
+        for start, end in (fall, spring):
+            days = [start + timedelta(days=n) for n in range(3)]
+            store_legacy(self.monitor, days)
+            records = chunk_records(start, end)
+
+            write_chunk(self.monitor, start, end, records)
+
+            for EntryModel in (entry_models.Temperature, entry_models.Humidity):
+                first = self.monitor.parse_timestamp(make_record(start, '0100'))
+                last = self.monitor.parse_timestamp(make_record(end, '2400'))
+                stamps = {
+                    timestamp for timestamp, _value in rows(self.monitor, EntryModel)
+                    if first <= timestamp <= last
+                }
+                expected = {self.monitor.parse_timestamp(record) for record in records}
+                assert stamps == expected
+                assert len(stamps) == 72
+            assert rows(self.monitor) >= new_rows(self.monitor, records)
+
+        stamps = {timestamp for timestamp, _value in rows(self.monitor)}
+        assert self.monitor.parse_timestamp(make_record(date(2025, 3, 9), '0200')) in stamps
+        assert self.monitor.parse_timestamp(make_record(date(2025, 3, 9), '0300')) in stamps
+        assert len(stamps) == 144
+
+    def test_live_row_inside_the_window_is_updated_not_an_error(self):
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        store_legacy(self.monitor, days)
+        records = chunk_records(days[0], days[1], temp_offset=1)
+        live_record = records[-1]
+        live_stamp = self.monitor.parse_timestamp(live_record)
+        raw_delete = QuerySet._raw_delete
+        inserted = []
+
+        def delete_then_live_insert(queryset, using):
+            count = raw_delete(queryset, using)
+            if queryset.model is entry_models.Temperature and not inserted:
+                inserted.append(entry_models.Temperature.objects.create(
+                    monitor=self.monitor, location=self.monitor.location, position=self.monitor.position,
+                    timestamp=live_stamp, value=12.3,
+                ))
+            return count
+
+        with patch.object(QuerySet, '_raw_delete', delete_then_live_insert):
+            write_chunk(self.monitor, days[0], days[1], records)
+
+        assert inserted
+        live = entry_models.Temperature.objects.get(monitor_id=self.monitor.pk, timestamp=live_stamp)
+        assert live.value == Decimal(live_record['HlyAirTmp']['Value'])
+        assert rows(self.monitor) == new_rows(self.monitor, records)
+
+    def test_latest_entry_rebuilt_only_when_the_window_holds_it(self):
+        july = (date(2025, 7, 30), date(2025, 7, 31))
+        august = (date(2025, 8, 1), date(2025, 8, 2))
+        store_legacy(self.monitor, [*july, *august])
+
+        write_chunk(self.monitor, *august, chunk_records(*august, temp_offset=1))
+
+        newest = self.monitor.parse_timestamp(make_record(august[1], '2400'))
+        for EntryModel in (entry_models.Temperature, entry_models.Humidity):
+            row = LatestEntry.objects.get(monitor=self.monitor, entry_type=EntryModel.entry_type)
+            assert row.timestamp == newest
+            entry = EntryModel.objects.get(pk=row.entry_id)
+            assert (entry.monitor_id, entry.timestamp) == (self.monitor.pk, newest)
+        before = latest(self.monitor)
+
+        with patch.object(restamp, 'rebuild_latest_entries') as rebuild:
+            write_chunk(self.monitor, *july, chunk_records(*july, temp_offset=1))
+
+        rebuild.assert_not_called()
+        assert latest(self.monitor) == before
+
+    def test_today_moved_rolls_back(self):
+        days = [date(2026, 11, 27), date(2026, 11, 28)]
+        store_legacy(self.monitor, days)
+        before = all_rows(self.monitor)
+        latest_before = latest(self.monitor)
+
+        with through(date(2026, 11, 29)), pytest.raises(TodayMoved):
+            write_chunk(self.monitor, days[0], days[1], chunk_records(*days, temp_offset=1), today_is=date(2026, 11, 28))
+
+        assert all_rows(self.monitor) == before
+        assert latest(self.monitor) == latest_before
+
+    def test_today_unchanged_writes(self):
+        days = [date(2026, 11, 27), date(2026, 11, 28)]
+        records = chunk_records(*days)
+
+        with through(date(2026, 11, 28)):
+            write_chunk(self.monitor, days[0], days[1], records, today_is=date(2026, 11, 28))
+
+        assert rows(self.monitor) == new_rows(self.monitor, records)
+
+    def test_a_derived_entry_pointing_into_the_window_keeps_existing(self):
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        store_legacy(self.monitor, days)
+        other = make_station('5')
+        source = entry_models.Temperature.objects.filter(monitor_id=self.monitor.pk).first()
+        derived = entry_models.Temperature.objects.create(
+            monitor=other, location=other.location, timestamp=source.timestamp, value=70,
+            stage=entry_models.Temperature.Stage.CLEANED, origin=source,
+        )
+
+        write_chunk(self.monitor, days[0], days[1], chunk_records(*days))
+
+        derived.refresh_from_db()
+        assert derived.origin_id is None
+        assert not entry_models.Temperature.objects.filter(pk=source.pk).exists()

@@ -158,9 +158,14 @@ class CIMIS(Monitor):
             return False
         return abs(value) < 10 ** (field.max_digits - field.decimal_places)
 
-    def handle_payload(self, record):
+    def readings(self, record):
+        '''
+        (EntryModel, timestamp, value) for each item the live ingest saves:
+        present, not flagged unavailable (Qc 'N'), and a non-empty value that
+        fits its column. Lazy, so a malformed record raises only after the
+        readings before it were yielded.
+        '''
         timestamp = self.parse_timestamp(record)
-        entries = []
 
         for field_name, EntryModel in self.ENTRY_MAP.items():
             item = record.get(field_name)
@@ -174,8 +179,10 @@ class CIMIS(Monitor):
             if value in (None, '') or not self.fits_field(EntryModel, value):
                 continue
 
-            entry = self.create_entry(EntryModel, timestamp=timestamp, value=value)
-            if entry:
-                entries.append(entry)
+            yield EntryModel, timestamp, value
 
-        return entries
+    def handle_payload(self, record):
+        return [
+            entry for EntryModel, timestamp, value in self.readings(record)
+            if (entry := self.create_entry(EntryModel, timestamp=timestamp, value=value))
+        ]
