@@ -2,13 +2,14 @@ from datetime import date, datetime, timedelta, timezone as dt_timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from django.conf import settings
 from django.contrib.gis.geos import Point
 from django.test import TestCase
 
 from camp.apps.entries import models as entry_models
-from camp.apps.monitors.cimis.api import CIMISAPI
+from camp.apps.monitors.cimis.api import CIMISAPI, CIMISError
 from camp.apps.monitors.cimis.models import CIMIS
 from camp.apps.monitors.cimis.tasks import parse_hms_coordinate, process_cimis_station
 from camp.utils.datetime import localtime, make_aware
@@ -71,6 +72,7 @@ def make_response(status_code=200, json_result=None):
     response = MagicMock()
     response.status_code = status_code
     response.json.return_value = json_result
+    response.text = ""
     response.raise_for_status = MagicMock()
     if status_code >= 400:
         response.raise_for_status.side_effect = Exception(f'HTTP {status_code}')
@@ -83,6 +85,80 @@ class CIMISAPITests(TestCase):
 
     def test_session_header_has_subscription_key(self):
         assert self.api.session.headers['Ocp-Apim-Subscription-Key'] == 'test-key'
+
+    @patch('camp.apps.monitors.cimis.api.requests.Session.get')
+    def test_requests_pass_the_timeout(self, mock_get):
+        mock_get.return_value = make_response(json_result={'Stations': []})
+        self.api.get_stations()
+        assert mock_get.call_args.kwargs['timeout'] == (10, 120)
+
+    @patch('camp.apps.monitors.cimis.api.requests.Session.get')
+    def test_retries_connection_errors_timeouts_429_and_5xx_with_backoff(self, mock_get):
+        sleep = MagicMock()
+        api = CIMISAPI(app_key='test-key', retries=4, sleep=sleep)
+        mock_get.side_effect = [
+            requests.ConnectionError('boom'),
+            requests.Timeout('slow'),
+            make_response(429),
+            make_response(503),
+            make_response(json_result={'Stations': [{'StationNbr': '2'}]}),
+        ]
+
+        assert api.get_stations() == [{'StationNbr': '2'}]
+        assert mock_get.call_count == 5
+        assert [c.args[0] for c in sleep.call_args_list] == [10, 30, 90, 270]
+
+    @patch('camp.apps.monitors.cimis.api.requests.Session.get')
+    def test_gives_up_after_the_retries(self, mock_get):
+        api = CIMISAPI(app_key='test-key', retries=4, sleep=MagicMock())
+        mock_get.side_effect = [make_response(503) for _ in range(5)]
+
+        with pytest.raises(CIMISError) as excinfo:
+            api.get_stations()
+
+        assert '503' in str(excinfo.value)
+        assert mock_get.call_count == 5
+
+    @patch('camp.apps.monitors.cimis.api.requests.Session.get')
+    def test_other_4xx_is_not_retried_and_carries_cimis_text(self, mock_get):
+        sleep = MagicMock()
+        api = CIMISAPI(app_key='test-key', retries=4, sleep=sleep)
+        mock_get.return_value = make_response(400, json_result={
+            'error': '[ERR2112-DATA VOLUME VIOLATION] too many station-hours',
+        })
+
+        with pytest.raises(CIMISError) as excinfo:
+            api.get_stations()
+
+        assert 'ERR2112' in str(excinfo.value)
+        assert mock_get.call_count == 1
+        sleep.assert_not_called()
+
+    @patch('camp.apps.monitors.cimis.api.requests.Session.get')
+    def test_default_client_does_not_retry(self, mock_get):
+        sleep = MagicMock()
+        api = CIMISAPI(app_key='k', sleep=sleep)
+        mock_get.return_value = make_response(503)
+
+        with pytest.raises(CIMISError):
+            api.get_stations()
+
+        assert mock_get.call_count == 1
+        sleep.assert_not_called()
+
+    @patch('camp.apps.monitors.cimis.api.requests.Session.get')
+    def test_error_text_never_contains_the_key(self, mock_get):
+        api = CIMISAPI(app_key='secret-key-123', retries=1, sleep=MagicMock())
+        mock_get.side_effect = [requests.ConnectionError('boom'), make_response(500)]
+        with pytest.raises(CIMISError) as excinfo:
+            api.get_stations()
+        assert 'secret-key-123' not in str(excinfo.value)
+
+        mock_get.side_effect = [requests.ConnectionError('boom')]
+        api = CIMISAPI(app_key='secret-key-123', sleep=MagicMock())
+        with pytest.raises(CIMISError) as excinfo:
+            api.get_stations()
+        assert 'secret-key-123' not in str(excinfo.value)
 
     @patch('camp.apps.monitors.cimis.api.requests.Session.get')
     def test_get_stations_returns_station_list(self, mock_get):

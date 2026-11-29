@@ -1,8 +1,19 @@
+import logging
 import re
+import time
 
 import requests
 
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+TIMEOUT = (10, 120)  # (connect, read) seconds
+BACKOFF = (10, 30, 90, 270)  # seconds waited before each retry
+
+
+class CIMISError(Exception):
+    """A CIMIS request failed for good. Never carries the API key."""
 
 
 def _to_data_item_code(name):
@@ -21,17 +32,57 @@ def _to_data_item_code(name):
 class CIMISAPI:
     base_url = 'https://et.water.ca.gov'
 
-    def __init__(self, app_key=None):
+    def __init__(self, app_key=None, retries=0, sleep=time.sleep):
         self.app_key = app_key or settings.CIMIS_API_KEY
+        self.retries = retries
+        self.sleep = sleep
         self.session = requests.Session()
         self.session.headers.update({
             'Ocp-Apim-Subscription-Key': self.app_key,
         })
 
+    @staticmethod
+    def _error_text(response):
+        try:
+            body = response.json()
+            if isinstance(body, dict):
+                text = body.get('error') or body.get('Message')
+                if text:
+                    return str(text)
+        except ValueError:
+            pass
+        return str(response.text)[:500]
+
+    def _get(self, path, params=None):
+        url = f'{self.base_url}{path}'
+        attempt = 0
+        while True:
+            try:
+                response = self.session.get(url, params=params, timeout=TIMEOUT)
+            except (requests.ConnectionError, requests.Timeout) as err:
+                reason = type(err).__name__
+                failure = f'{path}: {reason}'
+            else:
+                status = response.status_code
+                if status < 400:
+                    return response.json()
+                reason = f'HTTP {status}'
+                failure = f'{path}: HTTP {status}: {self._error_text(response)}'
+                if status != 429 and status < 500:
+                    raise CIMISError(failure)
+
+            if attempt >= self.retries:
+                raise CIMISError(failure)
+            wait = BACKOFF[min(attempt, len(BACKOFF) - 1)]
+            attempt += 1
+            logger.warning(
+                'CIMIS %s failed (%s); retry %d of %d in %ds',
+                path, reason, attempt, self.retries, wait,
+            )
+            self.sleep(wait)
+
     def get_stations(self):
-        response = self.session.get(f'{self.base_url}/StationWeb/GetAllStations')
-        response.raise_for_status()
-        return response.json()['Stations']
+        return self._get('/StationWeb/GetAllStations')['Stations']
 
     def get_hourly_data(self, station_numbers, start_date, end_date, data_items):
         params = {
@@ -42,6 +93,4 @@ class CIMISAPI:
             'unitOfMeasure': 'E',
             'isHourly': 'true',
         }
-        response = self.session.get(f'{self.base_url}/StationWeb/GetDataByStationNumber', params=params)
-        response.raise_for_status()
-        return response.json()['Data']['Providers']
+        return self._get('/StationWeb/GetDataByStationNumber', params=params)['Data']['Providers']
