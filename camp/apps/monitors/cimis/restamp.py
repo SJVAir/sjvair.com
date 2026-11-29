@@ -108,7 +108,7 @@ def plan_chunks(start, today):
 
 
 class ShortAnswer(Exception):
-    '''The API returned no labels for a date that has stored rows.'''
+    '''The API returned fewer labels for a date than it has stored hours.'''
 
 
 def first_stored_date(monitor):
@@ -139,35 +139,44 @@ def fetch_records(monitor, start, end, api):
     ]
 
 
-def stored_dates(monitor, start, end):
+def stored_hours(monitor, start, end):
     '''
-    Dates in [start, end] with stored rows for this station. Only rows from
-    01:00 Pacific up to midnight count: under both the old stamps (end of
-    hour) and the new ones (start of hour, PST) those belong to that date's
-    labels, while the midnight hour can be either day's.
+    {date: distinct stored Pacific hours} for the dates in [start, end] with
+    stored rows for this station. Only rows from 01:00 Pacific up to midnight
+    count: under both the old stamps (end of hour) and the new ones (start of
+    hour, PST) those belong to that date's labels, while the midnight hour can
+    be either day's. A date holds at most 23 of them; CIMIS answers 24 labels.
     '''
     tz = settings.DEFAULT_TIMEZONE
-    dates = set()
+    hours = set()
     for EntryModel in CIMIS.ENTRY_CONFIG:
-        dates.update(
+        hours.update(
             EntryModel.objects
             .filter(monitor_id=monitor.pk)
             .annotate(day=TruncDate('timestamp', tzinfo=tz), hour=ExtractHour('timestamp', tzinfo=tz))
             .filter(day__gte=start, day__lte=end, hour__gte=1)
-            .values_list('day', flat=True)
+            .values_list('day', 'hour')
             .distinct()
         )
-    return dates
+    return Counter(day for day, _hour in hours)
 
 
 def check_answer(monitor, start, end, records):
-    labels = Counter(record.get('Date') for record in records)
-    missing = sorted(day for day in stored_dates(monitor, start, end) if not labels[day.isoformat()])
-    if missing:
-        shown = ', '.join(day.isoformat() for day in missing[:10])
-        more = f' (and {len(missing) - 10} more)' if len(missing) > 10 else ''
+    '''
+    Every stored date must come back with at least as many distinct labels as
+    it has stored hours; otherwise the chunk would delete hours it can't write.
+    '''
+    labels = Counter(date_label for date_label, _hour in {(r.get('Date'), r.get('Hour')) for r in records})
+    short = sorted(
+        (day, labels[day.isoformat()], count)
+        for day, count in stored_hours(monitor, start, end).items()
+        if labels[day.isoformat()] < count
+    )
+    if short:
+        shown = ', '.join(f'{day.isoformat()} ({got} of {count})' for day, got, count in short[:10])
+        more = f' (and {len(short) - 10} more)' if len(short) > 10 else ''
         raise ShortAnswer(
-            f'CIMIS returned no labels for {len(missing)} date(s) with stored rows: {shown}{more}. '
+            f'CIMIS returned fewer labels than stored hours for {len(short)} date(s): {shown}{more}. '
             'Nothing written for these dates; earlier chunks are kept.'
         )
 
@@ -369,9 +378,12 @@ def restamp_station(
     ending on today is written with today_is, so a Pacific midnight passing
     before its delete rolls it back (TodayMoved) and it is planned again.
 
-    Per chunk: one request, check_answer, then the dry run counts the window
-    while the real run waits out the live ingest's quiet windows (chunks
-    holding yesterday or today) and writes the chunk. Then on_chunk(result);
+    Per chunk: for a chunk holding yesterday or today, the real run first
+    waits out the live ingest's quiet windows, then fetches; if the clock
+    entered a quiet window during the fetch, the live task may have written
+    since, so it waits again and fetches again. Then one check_answer, and the
+    dry run counts the window and the malformed records while the real run
+    writes the chunk. Then on_chunk(result);
     after a chunk that is not the last, should_stop() ends the run there
     (stopped=True); otherwise it sleeps `pause` seconds. A finished station
     is never stopped. ShortAnswer and API
@@ -390,21 +402,27 @@ def restamp_station(
         planned_today = today()
         end = chunk_end(chunk_start, planned_today)
 
-        began = perf_counter()
-        records = fetch_records(monitor, chunk_start, end, api)
-        fetch_seconds = perf_counter() - began
+        live = not dry_run and end >= planned_today - timedelta(days=1)
+        while True:
+            if live:
+                wait_for_quiet(sleep, on_wait)
+            began = perf_counter()
+            records = fetch_records(monitor, chunk_start, end, api)
+            fetch_seconds = perf_counter() - began
+            # The live task may have written after this answer was read.
+            if not (live and in_quiet_window(now())):
+                break
         check_answer(monitor, chunk_start, end, records)
 
         if dry_run:
             deleted_by_type = count_window(monitor, chunk_start, end)
+            _rows, skipped = build_rows(monitor, records)
             result = ChunkResult(
                 start=chunk_start, end=end, labels=len(records),
-                deleted=sum(deleted_by_type.values()), written=0, skipped=0,
+                deleted=sum(deleted_by_type.values()), written=0, skipped=skipped,
                 deleted_by_type=deleted_by_type,
             )
         else:
-            if end >= today() - timedelta(days=1):
-                wait_for_quiet(sleep, on_wait)
             try:
                 result = write_chunk(
                     monitor, chunk_start, end, records,

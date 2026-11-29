@@ -81,6 +81,9 @@ class Command(BaseCommand):
                 self.stopped(last, monitor)
             if number:
                 pause_sleep(pause)
+                # A stop during the pause ends the run before this station.
+                if stop:
+                    self.stopped(last, monitor)
             self.out(f'{monitor.name} ({monitor.pk})')
 
             start = first_stored_date(monitor)
@@ -88,7 +91,10 @@ class Command(BaseCommand):
                 self.out('  nothing stored')
                 continue
             self.out(f'  first stored date: {start}')
-            self.out(f'  chunks planned: {len(plan_chunks(start, restamp.today()))}')
+            planned = plan_chunks(start, restamp.today())
+            self.out(f'  chunks planned: {len(planned)}')
+            for chunk_start, chunk_end in planned:
+                self.out(f'    {chunk_start}..{chunk_end}')
 
             finished = []
 

@@ -447,6 +447,27 @@ class RestampStationTests(TestCase):
 
         assert all_rows(self.monitor) == before
 
+    def test_a_partly_answered_stored_date_is_a_short_answer(self):
+        days = [date(2025, 7, 15), date(2025, 7, 16), date(2025, 7, 17)]
+        store_legacy(self.monitor, days)
+        before = all_rows(self.monitor)
+        # Every label up to noon for the 16th: 12 of its 23 stored hours (01:00-23:00).
+        api = fake_api(hours={days[1]: HOURS[:12]})
+
+        for dry_run in (True, False):
+            with pytest.raises(ShortAnswer, match=r'2025-07-16 \(12 of 23\)'):
+                restamp_through(self.monitor, end=days[-1], dry_run=dry_run, api=api)
+
+        assert all_rows(self.monitor) == before
+
+    def test_a_full_answer_passes_on_the_dst_days(self):
+        days = [date(2025, 3, 9), date(2025, 11, 2)]
+        store_legacy(self.monitor, days)
+
+        result = restamp_through(self.monitor, end=days[-1], dry_run=True, api=fake_api(days=set(days)))
+
+        assert result.labels == 48
+
     def test_no_labels_for_a_date_with_nothing_stored_is_fine(self):
         days = [date(2025, 7, 15), date(2025, 7, 17)]
         store_legacy(self.monitor, days)
@@ -612,13 +633,16 @@ class RestampChunkLoopTests(TestCase):
         assert station_rows(self.monitor) == expected
         assert result.labels == 49
 
-    def test_waits_outside_quiet_windows_for_the_live_chunk(self):
-        store_legacy(self.monitor, [date(2025, 7, 28), date(2025, 8, 2)])
-        # 19:42 then 19:50 Pacific (PDT) on today.
-        clock = [datetime(2025, 8, 3, 2, 42, tzinfo=dt_timezone.utc), datetime(2025, 8, 3, 2, 50, tzinfo=dt_timezone.utc)]
+    def run_recording_order(self, clock, api):
+        '''restamp_station through 2025-08-02, recording fetches, writes and sleeps in order.'''
         sleep = MagicMock()
         order = []
+        real_fetch_records = restamp.fetch_records
         real_write_chunk = restamp.write_chunk
+
+        def fetch(*args, **kwargs):
+            order.append(('fetch', args[1]))
+            return real_fetch_records(*args, **kwargs)
 
         def write(*args, **kwargs):
             order.append(('write', args[1]))
@@ -626,12 +650,39 @@ class RestampChunkLoopTests(TestCase):
 
         sleep.side_effect = lambda seconds: order.append(('sleep', seconds))
         with through(date(2025, 8, 2)), patch.object(restamp, 'now', side_effect=clock), \
+                patch.object(restamp, 'fetch_records', side_effect=fetch), \
                 patch.object(restamp, 'write_chunk', side_effect=write):
-            restamp_station(self.monitor, dry_run=False, api=fake_api(), pause=5, sleep=sleep)
+            restamp_station(self.monitor, dry_run=False, api=api, pause=5, sleep=sleep)
+        return order
+
+    def test_waits_outside_quiet_windows_before_fetching_the_live_chunk(self):
+        store_legacy(self.monitor, [date(2025, 7, 28), date(2025, 8, 2)])
+        # 19:42, then 19:50 twice, Pacific (PDT) on today: before and after the fetch.
+        clock = [datetime(2025, 8, 3, 2, minute, tzinfo=dt_timezone.utc) for minute in (42, 50, 50)]
+
+        order = self.run_recording_order(clock, fake_api())
 
         assert order == [
-            ('write', date(2025, 7, 28)), ('sleep', 5), ('sleep', 30), ('write', date(2025, 8, 1)),
+            ('fetch', date(2025, 7, 28)), ('write', date(2025, 7, 28)), ('sleep', 5),
+            ('sleep', 30), ('fetch', date(2025, 8, 1)), ('write', date(2025, 8, 1)),
         ]
+
+    def test_refetches_the_live_chunk_when_the_quiet_window_began_during_the_fetch(self):
+        days = [date(2025, 8, 1), date(2025, 8, 2)]
+        store_legacy(self.monitor, days)
+        # 19:39 before the fetch, 19:40 after it, then 19:50 for the wait and the re-fetch.
+        clock = [datetime(2025, 8, 3, 2, minute, tzinfo=dt_timezone.utc) for minute in (39, 40, 40, 50, 50)]
+        answers = iter([fake_api(temp_offset=1), fake_api(temp_offset=2)])
+        api = MagicMock()
+        api.get_hourly_data.side_effect = lambda **kwargs: next(answers).get_hourly_data(**kwargs)
+
+        order = self.run_recording_order(clock, api)
+
+        assert order == [
+            ('fetch', date(2025, 8, 1)), ('sleep', 30), ('fetch', date(2025, 8, 1)), ('write', date(2025, 8, 1)),
+        ]
+        # The answer fetched after the wait is the one written.
+        assert station_rows(self.monitor) == single_pass(self.monitor, *days, temp_offset=2)
 
     def test_quiet_windows(self):
         pacific = lambda h, m: localtime(datetime(2025, 8, 3, 0, 0, tzinfo=dt_timezone.utc)).replace(hour=h, minute=m)
@@ -680,6 +731,40 @@ class RestampChunkLoopTests(TestCase):
         with pytest.raises(ShortAnswer):
             restamp_through(self.monitor, end=end, dry_run=True, api=fake_api(days={start}))
 
+    def test_dry_run_counts_the_malformed_records_the_real_run_skips(self):
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        store_legacy(self.monitor, days)
+        before = all_rows(self.monitor)
+        bad = make_record(days[0], '0100')
+        bad['Hour'] = 'xx00'
+
+        with patch('camp.apps.monitors.cimis.restamp.sentry_sdk.capture_exception'):
+            result = restamp_through(self.monitor, end=days[-1], dry_run=True, api=fake_api(extra=[bad]))
+
+        assert result.skipped == 1
+        assert result.chunks[0].skipped == 1
+        assert result.written == 0
+        assert all_rows(self.monitor) == before
+
+    def test_a_failed_insert_rolls_its_chunk_back_and_keeps_the_earlier_ones(self):
+        start, end = date(2025, 4, 28), date(2025, 5, 3)
+        store_legacy_bulk(self.monitor, start, end)
+        seen = []
+        real_bulk_create = QuerySet.bulk_create
+
+        def bulk_create(queryset, *args, **kwargs):
+            # The second chunk's insert fails, after its delete.
+            if seen:
+                raise RuntimeError('insert failed')
+            return real_bulk_create(queryset, *args, **kwargs)
+
+        with patch.object(QuerySet, 'bulk_create', bulk_create), pytest.raises(RuntimeError, match='insert failed'):
+            restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(temp_offset=1), on_chunk=seen.append)
+
+        assert [(chunk.start, chunk.end) for chunk in seen] == [(start, date(2025, 4, 30))]
+        assert stored_in(self.monitor, start, date(2025, 4, 30)) == new_in(self.monitor, start, date(2025, 4, 30), temp_offset=1)
+        assert stored_in(self.monitor, date(2025, 5, 1), end) == legacy_in(self.monitor, date(2025, 5, 1), end)
+
 
 COMMAND = 'camp.apps.monitors.cimis.management.commands.restamp_cimis'
 
@@ -722,8 +807,8 @@ class RestampCommandTests(TestCase):
         with pytest.raises(CommandError, match=re.escape(str(monitor.pk))):
             self.run_command(f'--monitor={monitor.pk}', end=days[-1], api=fake_api(days={days[0]}), stderr=err)
 
-        assert 'no labels' in err.getvalue()
-        assert '2025-07-16' in err.getvalue()
+        assert 'fewer labels than stored hours' in err.getvalue()
+        assert '2025-07-16 (0 of 23)' in err.getvalue()
         assert 'failed after 0 finished chunk(s)' in err.getvalue()
         assert all_rows(monitor) == before
 
@@ -767,7 +852,7 @@ class RestampCommandTests(TestCase):
 
         output = out.getvalue()
         assert 'first stored date: 2025-07-15' in output
-        assert 'chunks planned: 2' in output
+        assert re.search(r'^  chunks planned: 2\n    2025-07-15\.\.2025-07-31\n    2025-08-01\.\.2025-08-02\n', output, re.M)
         assert re.search(
             r'^  2025-07-15\.\.2025-07-31: labels 408, in window 48, written 816, skipped 0, '
             r'fetch \d+\.\ds, write \d+\.\ds$', output, re.M,
@@ -818,7 +903,8 @@ class RestampCommandTests(TestCase):
         store_legacy(monitor, days)
         out = StringIO()
         quiet = datetime(2025, 7, 1, 12, 5, tzinfo=dt_timezone.utc)
-        moments = iter([quiet, NOT_QUIET])
+        # Before the fetch, after the wait, and after the fetch.
+        moments = iter([quiet, NOT_QUIET, NOT_QUIET])
 
         with patch('camp.apps.monitors.cimis.restamp.CIMISAPI', return_value=fake_api()), through(days[-1]), \
                 patch.object(restamp, 'now', side_effect=lambda: next(moments)), \
@@ -888,6 +974,26 @@ class RestampCommandTests(TestCase):
             for day in days for hour in HOURS
         }
 
+    def test_command_signal_during_the_pause_between_stations_stops_before_the_next(self):
+        monitor, days = self.two_chunk_station()
+        other = make_dash_station('3')
+        store_legacy(other, days)
+        pauses = []
+
+        def sleep(seconds):
+            pauses.append(seconds)
+            # The second pause is the one between the stations.
+            if len(pauses) == 2:
+                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+
+        with pytest.raises(CommandError, match='Stopped after .* chunk 2025-08-01..2025-08-02; run the same'):
+            self.run_command(f'--monitor={monitor.pk}', f'--monitor={other.pk}', end=days[-1], sleep=MagicMock(side_effect=sleep))
+
+        assert {timestamp for timestamp, _value in rows(other)} == {
+            other.legacy_timestamp(make_record(day, hour, station='3'))
+            for day in days for hour in HOURS
+        }
+
     def test_command_survives_a_closed_stdout(self):
         monitor, days = self.two_chunk_station()
 
@@ -942,6 +1048,8 @@ class ChunkPlanTests(TestCase):
                 assert next_start == end + timedelta(days=1)
             for first, last in chunks:
                 assert (last - first).days + 1 <= MAX_CHUNK_DAYS
+            for first, _ in chunks[1:]:
+                assert is_boundary(first), first
 
     def test_plan_through_2022_has_the_expected_count(self):
         chunks = plan_chunks(date(2022, 1, 1), date(2026, 11, 28))
