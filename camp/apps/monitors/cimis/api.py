@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 TIMEOUT = (10, 120)  # (connect, read) seconds
 BACKOFF = (10, 30, 90, 270)  # seconds waited before each retry
+RETRIED_ERRORS = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
 
 
 class CIMISError(Exception):
@@ -57,22 +58,32 @@ class CIMISAPI:
         url = f'{self.base_url}{path}'
         attempt = 0
         while True:
+            error = None
             try:
                 response = self.session.get(url, params=params, timeout=TIMEOUT)
-            except (requests.ConnectionError, requests.Timeout) as err:
+            except RETRIED_ERRORS as err:
+                # ChunkedEncodingError: the body was cut off mid-read.
+                error = err
                 reason = type(err).__name__
                 failure = f'{path}: {reason}'
             else:
                 status = response.status_code
                 if status < 400:
-                    return response.json()
-                reason = f'HTTP {status}'
-                failure = f'{path}: HTTP {status}: {self._error_text(response)}'
-                if status != 429 and status < 500:
-                    raise CIMISError(failure)
+                    try:
+                        return response.json()
+                    except ValueError as err:
+                        # A 2xx whose body isn't JSON (e.g. a gateway's HTML page).
+                        error = err
+                        reason = 'answer is not JSON'
+                        failure = f'{path}: HTTP {status}: answer is not JSON ({err})'
+                else:
+                    reason = f'HTTP {status}'
+                    failure = f'{path}: HTTP {status}: {self._error_text(response)}'
+                    if status != 429 and status < 500:
+                        raise CIMISError(failure)
 
             if attempt >= self.retries:
-                raise CIMISError(failure)
+                raise CIMISError(failure) from error
             wait = BACKOFF[min(attempt, len(BACKOFF) - 1)]
             attempt += 1
             logger.warning(

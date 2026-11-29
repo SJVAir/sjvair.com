@@ -120,6 +120,46 @@ class CIMISAPITests(TestCase):
         assert mock_get.call_count == 5
 
     @patch('camp.apps.monitors.cimis.api.requests.Session.get')
+    def test_retries_a_cut_off_body_and_a_non_json_answer(self, mock_get):
+        sleep = MagicMock()
+        api = CIMISAPI(app_key='test-key', retries=4, sleep=sleep)
+        not_json = make_response(json_result=None)
+        not_json.json.side_effect = requests.exceptions.JSONDecodeError('Expecting value', '<html>', 0)
+        mock_get.side_effect = [
+            requests.exceptions.ChunkedEncodingError('connection broken'),
+            not_json,
+            make_response(json_result={'Stations': [{'StationNbr': '2'}]}),
+        ]
+
+        assert api.get_stations() == [{'StationNbr': '2'}]
+        assert mock_get.call_count == 3
+        assert [c.args[0] for c in sleep.call_args_list] == [10, 30]
+
+    @patch('camp.apps.monitors.cimis.api.requests.Session.get')
+    def test_a_non_json_answer_raises_cimis_error_once_the_retries_run_out(self, mock_get):
+        api = CIMISAPI(app_key='test-key', retries=1, sleep=MagicMock())
+        not_json = make_response(json_result=None)
+        not_json.json.side_effect = ValueError('not JSON')
+        mock_get.return_value = not_json
+
+        with pytest.raises(CIMISError, match='not JSON') as excinfo:
+            api.get_stations()
+
+        assert mock_get.call_count == 2
+        assert isinstance(excinfo.value.__cause__, ValueError)
+
+    @patch('camp.apps.monitors.cimis.api.requests.Session.get')
+    def test_the_last_error_is_chained_when_the_retries_run_out(self, mock_get):
+        api = CIMISAPI(app_key='test-key', retries=1, sleep=MagicMock())
+        error = requests.exceptions.ChunkedEncodingError('connection broken')
+        mock_get.side_effect = [requests.Timeout('slow'), error]
+
+        with pytest.raises(CIMISError, match='ChunkedEncodingError') as excinfo:
+            api.get_stations()
+
+        assert excinfo.value.__cause__ is error
+
+    @patch('camp.apps.monitors.cimis.api.requests.Session.get')
     def test_other_4xx_is_not_retried_and_carries_cimis_text(self, mock_get):
         sleep = MagicMock()
         api = CIMISAPI(app_key='test-key', retries=4, sleep=sleep)
