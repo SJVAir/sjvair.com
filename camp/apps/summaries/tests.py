@@ -952,6 +952,59 @@ class RebuildSummariesCommandTests(TestCase):
         with pytest.raises((CommandError, SystemExit)):
             self._run('not-a-date')
 
+    def test_sync_rebuild_backfills_hours_one_month_at_a_time(self):
+        from camp.apps.summaries.periods import _pacific_midnight as make_aware
+        windows = []
+
+        def record(monitor, start, end, models):
+            windows.append((start, end))
+            return 0
+
+        with patch(
+            'camp.apps.summaries.management.commands.rebuild_summaries.backfill_monitor_hours',
+            side_effect=record,
+        ):
+            self._run('2026-02-15', '2026-04-10', f'--monitor={self.monitor.pk}', '--monitors-only')
+
+        assert windows == [
+            (make_aware(2026, 2, 15), make_aware(2026, 3, 1)),
+            (make_aware(2026, 3, 1), make_aware(2026, 4, 1)),
+            (make_aware(2026, 4, 1), make_aware(2026, 4, 10)),
+        ]
+
+    def test_monthly_backfill_writes_the_same_hours_as_one_call(self):
+        from camp.apps.summaries.backfill import backfill_monitor_hours
+        from camp.apps.summaries.selection import monitor_summary_entry_models
+        from camp.apps.summaries.periods import _pacific_midnight as make_aware
+
+        # Spring-forward is 2026-03-08; the range also spans the March/April start.
+        first = datetime(2026, 3, 7, 12, tzinfo=dt_timezone.utc)
+        for i in range(0, 24 * 25, 3):
+            PM25.objects.create(
+                monitor=self.monitor,
+                timestamp=first + timedelta(hours=i, minutes=i % 7),
+                stage=PM25.Stage.RAW,
+                processor='',
+                value=10.0 + i % 13,
+                location=self.monitor.location,
+            )
+        start, end = make_aware(2026, 3, 7), make_aware(2026, 4, 2)
+
+        def hourly():
+            return sorted(
+                MonitorSummary.objects.filter(
+                    monitor=self.monitor, resolution=MonitorSummary.Resolution.HOURLY,
+                ).values_list('timestamp', 'entry_type', 'processor', 'count', 'mean', 'is_complete')
+            )
+
+        backfill_monitor_hours(self.monitor, start, end, monitor_summary_entry_models(self.monitor))
+        expected = hourly()
+        assert expected
+        MonitorSummary.objects.all().delete()
+
+        self._run('2026-03-07', '2026-04-02', f'--monitor={self.monitor.pk}', '--monitors-only')
+        assert hourly() == expected
+
     def _output(self, *args):
         from io import StringIO
         out = StringIO()
