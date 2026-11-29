@@ -372,8 +372,9 @@ def restamp_station(
     Per chunk: one request, check_answer, then the dry run counts the window
     while the real run waits out the live ingest's quiet windows (chunks
     holding yesterday or today) and writes the chunk. Then on_chunk(result);
-    should_stop() ends the run there (stopped=True); otherwise it sleeps
-    `pause` seconds unless that was the last chunk. ShortAnswer and API
+    after a chunk that is not the last, should_stop() ends the run there
+    (stopped=True); otherwise it sleeps `pause` seconds. A finished station
+    is never stopped. ShortAnswer and API
     errors propagate with the earlier chunks committed; running again
     finishes the station.
     '''
@@ -417,10 +418,11 @@ def restamp_station(
         last = end >= today()
         if on_chunk is not None:
             on_chunk(result)
+        # A station that finished is not a stopped one, whatever should_stop says.
+        if last:
+            break
         if should_stop():
             stopped = True
-            break
-        if last:
             break
         sleep(pause)
         chunk_start = end + timedelta(days=1)

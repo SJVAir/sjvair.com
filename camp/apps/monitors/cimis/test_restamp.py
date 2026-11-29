@@ -1,4 +1,5 @@
 import re
+import signal
 from decimal import Decimal
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 from io import StringIO
@@ -531,6 +532,18 @@ class RestampChunkLoopTests(TestCase):
         assert rerun.stopped is False
         assert station_rows(self.monitor) == single_pass(self.monitor, start, end, temp_offset=2)
 
+    def test_should_stop_after_the_last_chunk_does_not_stop_the_station(self):
+        store_legacy(self.monitor, [date(2025, 7, 15), date(2025, 8, 2)])
+        seen = []
+
+        result = restamp_through(
+            self.monitor, end=date(2025, 8, 2), dry_run=False, api=fake_api(),
+            on_chunk=seen.append, should_stop=lambda: len(seen) >= 2,
+        )
+
+        assert len(result.chunks) == 2
+        assert result.stopped is False
+
     def test_api_failure_midway_then_rerun_matches_one_pass(self):
         start, end = date(2025, 3, 25), date(2025, 6, 5)
         store_legacy_bulk(self.monitor, start, end)
@@ -668,7 +681,28 @@ class RestampChunkLoopTests(TestCase):
             restamp_through(self.monitor, end=end, dry_run=True, api=fake_api(days={start}))
 
 
+COMMAND = 'camp.apps.monitors.cimis.management.commands.restamp_cimis'
+
+
 class RestampCommandTests(TestCase):
+    def run_command(self, *args, end, api=None, now=NOT_QUIET, stdout=None, stderr=None, sleep=None):
+        '''
+        call_command with today fixed, the clock outside the quiet windows and
+        the pauses mocked, so no test can really sleep at any hour.
+        '''
+        sleep = sleep if sleep is not None else MagicMock()
+        with patch('camp.apps.monitors.cimis.restamp.CIMISAPI', return_value=api or fake_api()), \
+                through(end), patch.object(restamp, 'now', return_value=now), \
+                patch(f'{COMMAND}.time.sleep', sleep):
+            call_command('restamp_cimis', *args, stdout=stdout or StringIO(), stderr=stderr or StringIO())
+        return sleep
+
+    def two_chunk_station(self):
+        monitor = make_dash_station('2')
+        days = [date(2025, 7, 15), date(2025, 8, 2)]
+        store_legacy(monitor, days)
+        return monitor, days
+
     def test_command_requires_monitor(self):
         with pytest.raises(CommandError):
             call_command('restamp_cimis', stdout=StringIO())
@@ -685,13 +719,24 @@ class RestampCommandTests(TestCase):
         before = all_rows(monitor)
         err = StringIO()
 
-        with patch('camp.apps.monitors.cimis.restamp.CIMISAPI', return_value=fake_api(days={days[0]})), through(days[-1]):
-            with pytest.raises(CommandError, match=re.escape(str(monitor.pk))):
-                call_command('restamp_cimis', f'--monitor={monitor.pk}', stdout=StringIO(), stderr=err)
+        with pytest.raises(CommandError, match=re.escape(str(monitor.pk))):
+            self.run_command(f'--monitor={monitor.pk}', end=days[-1], api=fake_api(days={days[0]}), stderr=err)
 
         assert 'no labels' in err.getvalue()
         assert '2025-07-16' in err.getvalue()
+        assert 'failed after 0 finished chunk(s)' in err.getvalue()
         assert all_rows(monitor) == before
+
+    def test_command_reports_the_chunks_kept_by_a_failed_station(self):
+        monitor, days = self.two_chunk_station()
+        err = StringIO()
+
+        with pytest.raises(CommandError, match=re.escape(str(monitor.pk))):
+            self.run_command(f'--monitor={monitor.pk}', end=days[-1], api=fake_api(error_on=days[-1]), stderr=err)
+
+        assert 'failed after 1 finished chunk(s): CIMIS is down' in err.getvalue()
+        assert 'nothing written' not in err.getvalue()
+        assert utc(date(2025, 7, 15), 8) in {timestamp for timestamp, _value in rows(monitor)}
 
     def test_command_rejects_an_unknown_monitor(self):
         with pytest.raises(CommandError):
@@ -703,9 +748,7 @@ class RestampCommandTests(TestCase):
         store_legacy(monitor, days)
         out = StringIO()
 
-        with patch('camp.apps.monitors.cimis.restamp.CIMISAPI', return_value=fake_api()), through(days[-1]), \
-                patch('camp.apps.monitors.cimis.restamp.now', return_value=NOT_QUIET):
-            call_command('restamp_cimis', f'--monitor={monitor.pk}', stdout=out)
+        self.run_command(f'--monitor={monitor.pk}', end=days[-1], stdout=out)
 
         output = out.getvalue()
         assert '2025-07-15' in output
@@ -716,6 +759,26 @@ class RestampCommandTests(TestCase):
         stamps = {timestamp for timestamp, _value in rows(monitor)}
         assert utc(days[0], 8) in stamps
 
+    def test_command_prints_each_chunk_and_totals(self):
+        monitor, days = self.two_chunk_station()
+        out = StringIO()
+
+        self.run_command(f'--monitor={monitor.pk}', end=days[-1], stdout=out)
+
+        output = out.getvalue()
+        assert 'first stored date: 2025-07-15' in output
+        assert 'chunks planned: 2' in output
+        assert re.search(
+            r'^  2025-07-15\.\.2025-07-31: labels 408, in window 48, written 816, skipped 0, '
+            r'fetch \d+\.\ds, write \d+\.\ds$', output, re.M,
+        )
+        assert re.search(r'^  2025-08-01\.\.2025-08-02: labels 48, in window 48, written 96, ', output, re.M)
+        assert 'labels fetched: 456' in output
+        assert 'rows in the window, total: 96' in output
+        assert 'rows written: 912' in output
+        assert 'malformed records skipped: 0' in output
+        assert re.search(r'^  time: \d+s$', output, re.M)
+
     def test_command_dry_run_writes_nothing(self):
         monitor = make_dash_station('2')
         days = [date(2025, 7, 15), date(2025, 7, 16)]
@@ -723,11 +786,131 @@ class RestampCommandTests(TestCase):
         before = all_rows(monitor)
         out = StringIO()
 
-        with patch('camp.apps.monitors.cimis.restamp.CIMISAPI', return_value=fake_api()), through(days[-1]):
-            call_command('restamp_cimis', f'--monitor={monitor.pk}', '--dry-run', stdout=out)
+        self.run_command(f'--monitor={monitor.pk}', '--dry-run', end=days[-1], stdout=out)
 
         assert all_rows(monitor) == before
         assert 'dry run' in out.getvalue().lower()
+        assert re.search(r'^  2025-07-15\.\.2025-07-16: labels 48, in window 96, \(dry run\), skipped 0, ', out.getvalue(), re.M)
+
+    def test_command_pause_option_is_used(self):
+        monitor, days = self.two_chunk_station()
+        other = make_dash_station('3')
+        store_legacy(other, days)
+
+        sleep = self.run_command(
+            f'--monitor={monitor.pk}', f'--monitor={other.pk}', '--pause', '2.5',
+            end=days[-1], api=fake_api(station='2'),
+        )
+
+        # Between the chunks of each station, and between the stations.
+        assert [call.args for call in sleep.call_args_list] == [(2.5,), (2.5,), (2.5,)]
+
+    def test_command_pause_defaults_to_five_seconds(self):
+        monitor, days = self.two_chunk_station()
+
+        sleep = self.run_command(f'--monitor={monitor.pk}', end=days[-1])
+
+        assert [call.args for call in sleep.call_args_list] == [(5.0,)]
+
+    def test_command_prints_that_it_is_waiting_for_the_live_import(self):
+        monitor = make_dash_station('2')
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        store_legacy(monitor, days)
+        out = StringIO()
+        quiet = datetime(2025, 7, 1, 12, 5, tzinfo=dt_timezone.utc)
+        moments = iter([quiet, NOT_QUIET])
+
+        with patch('camp.apps.monitors.cimis.restamp.CIMISAPI', return_value=fake_api()), through(days[-1]), \
+                patch.object(restamp, 'now', side_effect=lambda: next(moments)), \
+                patch(f'{COMMAND}.time.sleep', MagicMock()):
+            call_command('restamp_cimis', f'--monitor={monitor.pk}', stdout=out)
+
+        assert '  waiting for the live import to pass (:40-:49 / 12:00-12:09 UTC)' in out.getvalue()
+
+    def test_command_stops_cleanly_on_signal(self):
+        monitor, days = self.two_chunk_station()
+        out = StringIO()
+        real_write_chunk = restamp.write_chunk
+        calls = []
+
+        def write_then_signal(*args, **kwargs):
+            result = real_write_chunk(*args, **kwargs)
+            calls.append(args[1:3])
+            if len(calls) == 1:
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return result
+
+        before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        legacy = rows(monitor)
+        august = datetime(2025, 8, 1, 8, tzinfo=dt_timezone.utc)
+        with patch.object(restamp, 'write_chunk', side_effect=write_then_signal):
+            with pytest.raises(CommandError, match='run the same command again') as raised:
+                self.run_command(f'--monitor={monitor.pk}', end=days[-1], api=fake_api(temp_offset=1), stdout=out)
+
+        assert f'Stopped after {monitor.pk} chunk 2025-07-15..2025-07-31;' in str(raised.value)
+        assert calls == [(date(2025, 7, 15), date(2025, 7, 31))]
+        # Chunk 1 holds the new values; chunk 2 is still as it was stored.
+        assert {row for row in rows(monitor) if row[0] < august} != {row for row in legacy if row[0] < august}
+        assert {row for row in rows(monitor) if row[0] >= august} == {row for row in legacy if row[0] >= august}
+        assert {sig: signal.getsignal(sig) for sig in before} == before
+
+    def test_command_signal_after_the_last_chunk_is_not_a_stop(self):
+        monitor, days = self.two_chunk_station()
+        real_write_chunk = restamp.write_chunk
+
+        def write_then_signal(*args, **kwargs):
+            result = real_write_chunk(*args, **kwargs)
+            if args[2] == days[-1]:
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return result
+
+        with patch.object(restamp, 'write_chunk', side_effect=write_then_signal):
+            self.run_command(f'--monitor={monitor.pk}', end=days[-1])
+
+    def test_command_signal_between_stations_stops_before_the_next(self):
+        monitor, days = self.two_chunk_station()
+        other = make_dash_station('3')
+        store_legacy(other, days)
+        real_write_chunk = restamp.write_chunk
+
+        def write_then_signal(*args, **kwargs):
+            result = real_write_chunk(*args, **kwargs)
+            if args[2] == days[-1]:
+                signal.getsignal(signal.SIGHUP)(signal.SIGHUP, None)
+            return result
+
+        with patch.object(restamp, 'write_chunk', side_effect=write_then_signal):
+            with pytest.raises(CommandError, match='Stopped after .* chunk 2025-08-01..2025-08-02; run the same'):
+                self.run_command(f'--monitor={monitor.pk}', f'--monitor={other.pk}', end=days[-1])
+
+        assert {timestamp for timestamp, _value in rows(other)} == {
+            other.legacy_timestamp(make_record(day, hour, station='3'))
+            for day in days for hour in HOURS
+        }
+
+    def test_command_survives_a_closed_stdout(self):
+        monitor, days = self.two_chunk_station()
+
+        class ClosedPipe:
+            def __init__(self):
+                self.writes = 0
+
+            def write(self, text):
+                self.writes += 1
+                if self.writes > 1:
+                    raise BrokenPipeError
+
+            def flush(self):
+                raise BrokenPipeError
+
+        legacy = rows(monitor)
+        august = datetime(2025, 8, 1, 8, tzinfo=dt_timezone.utc)
+
+        self.run_command(f'--monitor={monitor.pk}', end=days[-1], api=fake_api(temp_offset=1), stdout=ClosedPipe())
+
+        # Both chunks were written.
+        assert {row for row in rows(monitor) if row[0] < august} != {row for row in legacy if row[0] < august}
+        assert {row for row in rows(monitor) if row[0] >= august} != {row for row in legacy if row[0] >= august}
 
 
 class ChunkPlanTests(TestCase):
