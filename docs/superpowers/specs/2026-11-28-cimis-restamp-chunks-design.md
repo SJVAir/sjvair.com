@@ -71,7 +71,7 @@ rebuild" below.
 - Every transaction is short (seconds), whatever the station's history length.
 - A dropped connection, a kill, a stop or an API failure loses at most the chunk in
   flight, and running the same command again finishes the job correctly.
-- About 40–45 CIMIS requests per full-history station instead of ~1,790, each with
+- About 41 CIMIS requests per full-history station instead of ~1,790, each with
   a timeout, retries with backoff, and a pause.
 - Peak memory well under 1 GB: one chunk's records at a time.
 - The same rows `handle_payload` would write, with the live ingest's validation.
@@ -235,7 +235,7 @@ the anti-goal above, and the time saved is small.
 `--dry-run` makes the same requests with the same pauses and retries, runs
 `check_answer` for every chunk, and prints each chunk with the rows the real run
 would delete and the labels it got. It writes nothing. It costs about as much API
-time as the real run (~45 requests per full-history station) and almost no
+time as the real run (41 requests for a 5-year station) and almost no
 database time: a count per chunk. That checks the API's answers before the real
 run, which is its point.
 
@@ -282,8 +282,12 @@ over the 1 GB dyno and would swap (R14) or be killed.
 a time (`iter_period_starts('month', ...)`, clipped to the range), so it holds one
 month's rows. Month starts are whole hours and hours never span two months, so
 the rows written are the same. The `--async` path, the region path and the
-rollups are unchanged. Measured the same way after the change; the numbers go
-here.
+rollups are unchanged.
+
+Measured the same way after the change (station 80, after the chunked re-stamp):
+**peak RSS 367 MB** (was 1,796), 87 s (was 123), 6,708 queries, 427 MB of WAL, no
+transaction long enough for the 5 s sampler to see, reads unaffected (entries
+median 1.82 s, monitor list 0.38 s).
 
 ## Tests
 
@@ -315,27 +319,78 @@ here.
   month, clipped to the range, and writes the same hourly rows as one call over
   the whole range (a range starting and ending mid-month, across a DST change).
 
+## Measurements (the built code)
+
+Local, 2026-11-28, the same private container reset from the seed (legacy stamps,
+10.9M rows, station 80 = 473k rows), the **real CIMIS API**, defaults (`--pause 5`).
+Probes: reads every 10 s on a private web server on the same DB, a live-style
+writer (`handle_payload` of a recent record) every 20 s, the oldest open
+transaction every 5 s, WAL by LSN, peak RSS.
+
+| | today's code | built code |
+|---|---|---|
+| CIMIS requests | 1,793 | 41 (one per chunk) |
+| Dry run | ~15 min of API, 566 MB | 237 s (30 s of API, the rest pauses), 1,009 queries, no WAL, 363 MB |
+| Real run, wall time | 75 min (+ ~15 min of API before it) | 299 s |
+| Longest transaction | 75 min | 4.1 s (the 5-month winter chunk); summer months ~0.8 s; 49 s of writes in all |
+| Queries | 3,317,038 | 2,305 |
+| WAL | ≥ 1.65 GB, in one transaction | 1.17 GB over 5 min, in 41 commits |
+| Peak RSS | 642 MB | 390 MB |
+| Reads (entries / monitor list) | median 1.89 / 0.39 s | median 1.82 / 0.37 s (idle 1.9 / 0.39) |
+| Live-style writes | not tested | 17, slowest 0.02 s, no errors (no lock waits) |
+| Re-run of the finished station | — | 417 s (CIMIS was slower: 142 s of fetch), the same rows |
+
+Result check, independent of the code: the station's rows after the run equal the
+saved CIMIS history with the live rules applied by hand (`Qc == 'N'`, empty and
+too-wide values dropped; `parse_timestamp`): no row missing or extra in any of the
+12 types, every value equal (values ending in 5 stored rounded half up, as
+`create_entry` stores them).
+
+The retries were exercised by accident: a first dry run from a container that
+couldn't resolve DNS failed its first request 5 times (10, 30, 90, 270 s), reported
+`failed after 0 finished chunk(s)` and wrote nothing, in 8 minutes.
+
+### The pause
+
+The default stays **5 s**. A chunk's transaction is about 1 s (4 s for a winter
+chunk) and its request about 1 s, so with the pause the database writes for
+roughly a sixth of the run at most, and never holds a transaction long enough to
+matter to vacuum or to the live ingest. A longer pause only lengthens the run;
+`--pause 10` is a reasonable choice if production's database proves slower than
+expected.
+
+### What the website should feel like
+
+No different. Reads on the same tables were at their idle times through every
+run, writes from a live-style writer never waited, and no transaction lasted more
+than about 4 s. The cost is WAL: ~1.2 GB per full station, spread over its run
+(~4 MB/s), well within the production database's IOPS.
+
 ## Production
 
 This is for a production deploy step: after deploying, run `restamp_cimis` per
 station, then the summaries rebuild per station, as now. The command's interface
-changes as listed above (`--pause`, per-chunk output, stopping a failed station
-after its finished chunks). The time estimate, with the defaults, comes from the
-measurement of the built code against the seeded copy, recorded in this spec
-before the PR.
+changes as listed above (`--pause`, per-chunk output, a failed station keeping
+its finished chunks, the stop message).
 
-## Measuring the built code
+Estimate with the defaults. Production's database is slower than this machine, so
+allow 2–3x for the writes (local: ~50 s per full station), and CIMIS varies
+(30–140 s of fetch per station here):
 
-Part of this work, before the PR: run the built command for station 80 against
-the seeded copy (`sjvair_seed`, the same private container), with the same probes
-(reads every 10 s on a private web server, a live-style writer every 20 s, the
-oldest transaction every 5 s, WAL by LSN, peak RSS), dry run and real run, and a
-re-run of the finished station. The probe scripts live outside the repo
-(`camp/settings/measure.py` is a bind-mount placeholder, never committed). The
-numbers and the production estimate go into this spec.
+| Step | per full-history station | all 23 stations |
+|---|---|---|
+| Dry run | 4–7 min | ~1.5–2.5 h |
+| Re-stamp | 5–10 min | ~2–3.5 h, plus up to 10 min per station when the wrapper waits out :40–:50 |
+| Summaries rebuild | 2–5 min (87 s here) | ~1–2 h |
+
+The two short stations (#270 Tulare COS, 9 chunks; #269 Los Banos II, 9 chunks)
+take about a minute each per step. A run can be split anywhere: by step (dry run,
+re-stamp, rebuild in separate sessions), and within the re-stamp by station (e.g.
+about 7 stations per hour-long session). A dropped session costs at most the
+station in flight, which the next session runs again from its start.
 
 ## Left to the builder
 
 - Names of the planner and chunk functions; how output is formatted.
-- Final `--pause` default and retry timings, if the measurement argues for
-  different ones (stated with the numbers).
+- Final `--pause` default and retry timings: kept at 5 s and 10/30/90/270 s (see
+  "The pause").
