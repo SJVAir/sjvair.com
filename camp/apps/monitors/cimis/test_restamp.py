@@ -178,11 +178,20 @@ def restamp_through(monitor, end, now=NOT_QUIET, **kwargs):
         return restamp_station(monitor, **kwargs)
 
 
-def single_pass(monitor, start, end):
-    '''{new timestamp: value} per entry type for every record the fake API answers.'''
+def offset_temp(record, temp_offset):
+    '''The temperature fake_api(temp_offset=...) answers for this record.'''
+    return Decimal(f"{float(record['HlyAirTmp']['Value']) + temp_offset:.1f}")
+
+
+def single_pass(monitor, start, end, temp_offset=0):
+    '''
+    {new timestamp: value} per entry type for every record
+    fake_api(temp_offset=...) answers. An offset tells rows a run wrote from
+    rows it left alone: under PDT the old and new stamps are the same instant.
+    '''
     records = [make_record(day, hour, station=monitor.station_number) for day in dates(start, end) for hour in HOURS]
     return {
-        entry_models.Temperature: {monitor.parse_timestamp(r): Decimal(r['HlyAirTmp']['Value']) for r in records},
+        entry_models.Temperature: {monitor.parse_timestamp(r): offset_temp(r, temp_offset) for r in records},
         entry_models.Humidity: {monitor.parse_timestamp(r): int(r['HlyRelHum']['Value']) for r in records},
     }
 
@@ -211,10 +220,10 @@ def legacy_in(monitor, start, end):
     }
 
 
-def new_in(monitor, start, end):
+def new_in(monitor, start, end, temp_offset=0):
     return {
         EntryModel: set(values.items())
-        for EntryModel, values in single_pass(monitor, start, end).items()
+        for EntryModel, values in single_pass(monitor, start, end, temp_offset).items()
     }
 
 
@@ -340,9 +349,9 @@ class RestampStationTests(TestCase):
         latest_before = set(LatestEntry.objects.filter(monitor=self.monitor).values_list('entry_type', 'entry_id', 'timestamp'))
 
         with pytest.raises(CIMISError):
-            restamp_through(self.monitor, end=august[1], dry_run=False, api=fake_api(error_on=august[1]))
+            restamp_through(self.monitor, end=august[1], dry_run=False, api=fake_api(error_on=august[1], temp_offset=1))
 
-        assert stored_in(self.monitor, *july) == new_in(self.monitor, *july)
+        assert stored_in(self.monitor, *july) == new_in(self.monitor, *july, temp_offset=1)
         assert stored_in(self.monitor, *august) == legacy_in(self.monitor, *august)
         latest_after = set(LatestEntry.objects.filter(monitor=self.monitor).values_list('entry_type', 'entry_id', 'timestamp'))
         assert latest_after == latest_before
@@ -472,11 +481,12 @@ class RestampChunkLoopTests(TestCase):
 
     def test_matches_a_single_pass(self):
         start, end = date(2025, 2, 20), date(2025, 7, 10)
-        expected = single_pass(self.monitor, start, end)
         store_legacy_bulk(self.monitor, start, end)
+        assert station_rows(self.monitor)[entry_models.Temperature] != single_pass(self.monitor, start, end, 1)[entry_models.Temperature]
 
-        result = restamp_through(self.monitor, end=end, dry_run=False, api=fake_api())
+        result = restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(temp_offset=1))
 
+        expected = single_pass(self.monitor, start, end, temp_offset=1)
         assert station_rows(self.monitor) == expected
         assert len(result.chunks) == 5
         assert result.labels == sum(chunk.labels for chunk in result.chunks) == len(expected[entry_models.Temperature])
@@ -490,21 +500,20 @@ class RestampChunkLoopTests(TestCase):
             EntryModel.objects.filter(monitor_id=self.monitor.pk).delete()
         store_legacy_bulk(self.monitor, start, end)
         for chunk_start, chunk_end in reversed(plan_chunks(start, end)):
-            write_chunk(self.monitor, chunk_start, chunk_end, chunk_records(chunk_start, chunk_end))
-        assert station_rows(self.monitor) == expected
+            write_chunk(self.monitor, chunk_start, chunk_end, chunk_records(chunk_start, chunk_end, temp_offset=2))
+        assert station_rows(self.monitor) == single_pass(self.monitor, start, end, temp_offset=2)
 
-        # The whole station a second time.
-        restamp_through(self.monitor, end=end, dry_run=False, api=fake_api())
-        assert station_rows(self.monitor) == expected
+        # The whole station a second time, over already re-stamped rows.
+        restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(temp_offset=3))
+        assert station_rows(self.monitor) == single_pass(self.monitor, start, end, temp_offset=3)
 
     def test_stop_after_a_chunk_then_rerun_matches_one_pass(self):
         start, end = date(2025, 3, 25), date(2025, 6, 5)
-        expected = single_pass(self.monitor, start, end)
         store_legacy_bulk(self.monitor, start, end)
         seen = []
 
         result = restamp_through(
-            self.monitor, end=end, dry_run=False, api=fake_api(),
+            self.monitor, end=end, dry_run=False, api=fake_api(temp_offset=1),
             on_chunk=seen.append, should_stop=lambda: len(seen) >= 2,
         )
 
@@ -514,32 +523,34 @@ class RestampChunkLoopTests(TestCase):
             (date(2025, 3, 25), date(2025, 3, 31)), (date(2025, 4, 1), date(2025, 4, 30)),
         ]
         assert result.end == date(2025, 4, 30)
-        assert stored_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30)) == new_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30))
+        assert stored_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30)) == new_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30), temp_offset=1)
         assert stored_in(self.monitor, date(2025, 5, 1), end) == legacy_in(self.monitor, date(2025, 5, 1), end)
 
-        rerun = restamp_through(self.monitor, end=end, dry_run=False, api=fake_api())
+        rerun = restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(temp_offset=2))
 
         assert rerun.stopped is False
-        assert station_rows(self.monitor) == expected
+        assert station_rows(self.monitor) == single_pass(self.monitor, start, end, temp_offset=2)
 
     def test_api_failure_midway_then_rerun_matches_one_pass(self):
         start, end = date(2025, 3, 25), date(2025, 6, 5)
-        expected = single_pass(self.monitor, start, end)
         store_legacy_bulk(self.monitor, start, end)
         seen = []
 
         with pytest.raises(CIMISError):
-            restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(error_on=date(2025, 5, 10)), on_chunk=seen.append)
+            restamp_through(
+                self.monitor, end=end, dry_run=False,
+                api=fake_api(error_on=date(2025, 5, 10), temp_offset=1), on_chunk=seen.append,
+            )
 
         assert [(chunk.start, chunk.end) for chunk in seen] == [
             (date(2025, 3, 25), date(2025, 3, 31)), (date(2025, 4, 1), date(2025, 4, 30)),
         ]
-        assert stored_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30)) == new_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30))
+        assert stored_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30)) == new_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30), temp_offset=1)
         assert stored_in(self.monitor, date(2025, 5, 1), end) == legacy_in(self.monitor, date(2025, 5, 1), end)
 
-        restamp_through(self.monitor, end=end, dry_run=False, api=fake_api())
+        restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(temp_offset=2))
 
-        assert station_rows(self.monitor) == expected
+        assert station_rows(self.monitor) == single_pass(self.monitor, start, end, temp_offset=2)
 
     def test_short_answer_stops_before_that_chunk(self):
         start, end = date(2025, 4, 28), date(2025, 5, 3)
@@ -547,9 +558,9 @@ class RestampChunkLoopTests(TestCase):
         answered = set(dates(start, end)) - {date(2025, 5, 2)}
 
         with pytest.raises(ShortAnswer, match='2025-05-02'):
-            restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(days=answered))
+            restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(days=answered, temp_offset=1))
 
-        assert stored_in(self.monitor, start, date(2025, 4, 30)) == new_in(self.monitor, start, date(2025, 4, 30))
+        assert stored_in(self.monitor, start, date(2025, 4, 30)) == new_in(self.monitor, start, date(2025, 4, 30), temp_offset=1)
         assert stored_in(self.monitor, date(2025, 5, 1), end) == legacy_in(self.monitor, date(2025, 5, 1), end)
 
     def test_today_moving_during_the_last_chunk_replans_it(self):
