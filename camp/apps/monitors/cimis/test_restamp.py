@@ -13,6 +13,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase
 
 from camp.apps.entries import models as entry_models
+from camp.apps.monitors.cimis.api import CIMISError
 from camp.apps.monitors.cimis.models import CIMIS
 from camp.apps.monitors.cimis import restamp
 from camp.apps.monitors.cimis.restamp import (
@@ -46,30 +47,45 @@ def make_record(day, hour, station='2', temp=None, humidity=None):
     }
 
 
+def dates(start, end):
+    day = start
+    while day <= end:
+        yield day
+        day += timedelta(days=1)
+
+
 def fake_api(station='2', days=None, error_on=None, temp_offset=0, extra=None, hours=None):
     '''
-    An API stand-in returning 24 hours for every requested date (or only
-    `days`, when given), and raising on the date `error_on`. `hours` maps a
-    date to the labels answered for it (a partial day).
+    An API stand-in returning 24 hours for every date in the requested range
+    (or only `days`, when given), and raising CIMISError when the range holds
+    `error_on`. `hours` maps a date to the labels answered for it (a partial
+    day). `extra` records are answered with the range holding their date.
     '''
     def get_hourly_data(station_numbers, start_date, end_date, data_items):
-        assert start_date == end_date
-        if error_on is not None and start_date == error_on:
-            raise RuntimeError('CIMIS is down')
-        if days is not None and start_date not in days:
-            return [{'Name': 'cimis', 'Records': []}]
+        if error_on is not None and start_date <= error_on <= end_date:
+            raise CIMISError('CIMIS is down')
         records = []
-        for number in station_numbers:
-            for hour in (hours or {}).get(start_date, HOURS):
-                record = make_record(start_date, hour, station=number)
-                record['HlyAirTmp']['Value'] = f"{float(record['HlyAirTmp']['Value']) + temp_offset:.1f}"
-                records.append(record)
-        records.extend(r for r in (extra or []) if r['Date'] == start_date.isoformat())
+        for day in dates(start_date, end_date):
+            if days is not None and day not in days:
+                continue
+            for number in station_numbers:
+                for hour in (hours or {}).get(day, HOURS):
+                    record = make_record(day, hour, station=number)
+                    record['HlyAirTmp']['Value'] = f"{float(record['HlyAirTmp']['Value']) + temp_offset:.1f}"
+                    records.append(record)
+        records.extend(
+            r for r in (extra or [])
+            if start_date <= date.fromisoformat(r['Date']) <= end_date
+        )
         return [{'Name': 'cimis', 'Records': records}]
 
     api = MagicMock()
     api.get_hourly_data.side_effect = get_hourly_data
     return api
+
+
+def requested(api):
+    return [(c.kwargs['start_date'], c.kwargs['end_date']) for c in api.get_hourly_data.call_args_list]
 
 
 def make_station(station_number='2'):
@@ -127,14 +143,79 @@ def all_rows(monitor):
     }
 
 
+def store_legacy_bulk(monitor, start, end):
+    '''
+    store_legacy for a long range: the same rows, inserted in bulk. Two labels
+    with one old stamp (spring forward) keep the later one, as the old upsert did.
+    '''
+    entries = {entry_models.Temperature: {}, entry_models.Humidity: {}}
+    for day in dates(start, end):
+        for hour in HOURS:
+            record = make_record(day, hour, station=monitor.station_number)
+            timestamp = monitor.legacy_timestamp(record)
+            for EntryModel, field in [(entry_models.Temperature, 'HlyAirTmp'), (entry_models.Humidity, 'HlyRelHum')]:
+                entries[EntryModel][timestamp.astimezone(dt_timezone.utc)] = monitor.initialize_entry(
+                    EntryModel, timestamp=timestamp, value=record[field]['Value'],
+                )
+    for EntryModel, batch in entries.items():
+        EntryModel.objects.bulk_create(batch.values(), batch_size=1000)
+    restamp.rebuild_latest_entries(monitor)
+
+
+# 19:00 Pacific, outside both quiet windows.
+NOT_QUIET = datetime(2025, 7, 1, 2, 0, tzinfo=dt_timezone.utc)
+
+
 def through(end):
     '''Make `end` today (Pacific) for the restamp.'''
     return patch('camp.apps.monitors.cimis.restamp.today', return_value=end)
 
 
-def restamp_through(monitor, end, **kwargs):
-    with through(end):
+def restamp_through(monitor, end, now=NOT_QUIET, **kwargs):
+    '''restamp_station with today fixed, the clock outside the quiet windows and no real sleeps.'''
+    kwargs.setdefault('sleep', MagicMock())
+    with through(end), patch('camp.apps.monitors.cimis.restamp.now', return_value=now):
         return restamp_station(monitor, **kwargs)
+
+
+def single_pass(monitor, start, end):
+    '''{new timestamp: value} per entry type for every record the fake API answers.'''
+    records = [make_record(day, hour, station=monitor.station_number) for day in dates(start, end) for hour in HOURS]
+    return {
+        entry_models.Temperature: {monitor.parse_timestamp(r): Decimal(r['HlyAirTmp']['Value']) for r in records},
+        entry_models.Humidity: {monitor.parse_timestamp(r): int(r['HlyRelHum']['Value']) for r in records},
+    }
+
+
+def station_rows(monitor):
+    return {
+        EntryModel: dict(rows(monitor, EntryModel))
+        for EntryModel in (entry_models.Temperature, entry_models.Humidity)
+    }
+
+
+def stored_in(monitor, start, end):
+    '''The station's rows in the delete window of [start, end].'''
+    return {
+        EntryModel: set(qs.values_list('timestamp', 'value'))
+        for EntryModel, qs in restamp.window_querysets(monitor, start, end).items()
+        if EntryModel in (entry_models.Temperature, entry_models.Humidity)
+    }
+
+
+def legacy_in(monitor, start, end):
+    records = [make_record(day, hour, station=monitor.station_number) for day in dates(start, end) for hour in HOURS]
+    return {
+        entry_models.Temperature: {(monitor.legacy_timestamp(r), Decimal(r['HlyAirTmp']['Value'])) for r in records},
+        entry_models.Humidity: {(monitor.legacy_timestamp(r), int(r['HlyRelHum']['Value'])) for r in records},
+    }
+
+
+def new_in(monitor, start, end):
+    return {
+        EntryModel: set(values.items())
+        for EntryModel, values in single_pass(monitor, start, end).items()
+    }
 
 
 class RestampStationTests(TestCase):
@@ -252,16 +333,17 @@ class RestampStationTests(TestCase):
             assert entry.timestamp == newest
         assert LatestEntry.objects.filter(monitor=self.monitor).count() == 2
 
-    def test_api_error_leaves_the_station_untouched(self):
-        days = [date(2025, 7, 15), date(2025, 7, 16)]
-        store_legacy(self.monitor, days)
-        before = all_rows(self.monitor)
+    def test_api_error_keeps_earlier_chunks_and_leaves_the_failing_one_untouched(self):
+        july = (date(2025, 7, 30), date(2025, 7, 31))
+        august = (date(2025, 8, 1), date(2025, 8, 2))
+        store_legacy(self.monitor, [*july, *august])
         latest_before = set(LatestEntry.objects.filter(monitor=self.monitor).values_list('entry_type', 'entry_id', 'timestamp'))
 
-        with pytest.raises(RuntimeError):
-            restamp_through(self.monitor, end=days[-1], dry_run=False, api=fake_api(error_on=days[-1]))
+        with pytest.raises(CIMISError):
+            restamp_through(self.monitor, end=august[1], dry_run=False, api=fake_api(error_on=august[1]))
 
-        assert all_rows(self.monitor) == before
+        assert stored_in(self.monitor, *july) == new_in(self.monitor, *july)
+        assert stored_in(self.monitor, *august) == legacy_in(self.monitor, *august)
         latest_after = set(LatestEntry.objects.filter(monitor=self.monitor).values_list('entry_type', 'entry_id', 'timestamp'))
         assert latest_after == latest_before
 
@@ -313,7 +395,7 @@ class RestampStationTests(TestCase):
         result = restamp_through(self.monitor, end=today, dry_run=False, api=api)
 
         assert result.end == today
-        assert {call.kwargs['start_date'] for call in api.get_hourly_data.call_args_list} == {*days, today}
+        assert requested(api) == [(days[0], today)]
         expected = {
             (self.monitor.parse_timestamp(make_record(day, hour)), Decimal(make_record(day, hour)['HlyAirTmp']['Value']))
             for day, hours in [(days[0], HOURS), (days[1], HOURS), (today, so_far)] for hour in hours
@@ -365,6 +447,216 @@ class RestampStationTests(TestCase):
         assert len(rows(self.monitor)) == 48
 
 
+class RestampChunkLoopTests(TestCase):
+    def setUp(self):
+        self.monitor = make_station('2')
+
+    def test_one_request_per_chunk(self):
+        store_legacy(self.monitor, [date(2025, 1, 1), date(2025, 8, 15)])
+        api = fake_api()
+
+        result = restamp_through(self.monitor, end=date(2025, 8, 15), dry_run=False, api=api)
+
+        assert requested(api) == [
+            (date(2025, 1, 1), date(2025, 3, 31)),
+            (date(2025, 4, 1), date(2025, 4, 30)),
+            (date(2025, 5, 1), date(2025, 5, 31)),
+            (date(2025, 6, 1), date(2025, 6, 30)),
+            (date(2025, 7, 1), date(2025, 7, 31)),
+            (date(2025, 8, 1), date(2025, 8, 15)),
+        ]
+        for call in api.get_hourly_data.call_args_list:
+            assert call.kwargs['station_numbers'] == ['2']
+        assert [(chunk.start, chunk.end) for chunk in result.chunks] == requested(api)
+        assert result.end == date(2025, 8, 15)
+
+    def test_matches_a_single_pass(self):
+        start, end = date(2025, 2, 20), date(2025, 7, 10)
+        expected = single_pass(self.monitor, start, end)
+        store_legacy_bulk(self.monitor, start, end)
+
+        result = restamp_through(self.monitor, end=end, dry_run=False, api=fake_api())
+
+        assert station_rows(self.monitor) == expected
+        assert len(result.chunks) == 5
+        assert result.labels == sum(chunk.labels for chunk in result.chunks) == len(expected[entry_models.Temperature])
+        assert result.written == sum(chunk.written for chunk in result.chunks)
+        assert result.deleted == sum(chunk.deleted for chunk in result.chunks)
+        assert result.deleted_by_type['temperature'] == sum(chunk.deleted_by_type['temperature'] for chunk in result.chunks)
+        assert result.stopped is False
+
+        # The chunks in reverse order, from legacy rows again.
+        for EntryModel in CIMIS.ENTRY_CONFIG:
+            EntryModel.objects.filter(monitor_id=self.monitor.pk).delete()
+        store_legacy_bulk(self.monitor, start, end)
+        for chunk_start, chunk_end in reversed(plan_chunks(start, end)):
+            write_chunk(self.monitor, chunk_start, chunk_end, chunk_records(chunk_start, chunk_end))
+        assert station_rows(self.monitor) == expected
+
+        # The whole station a second time.
+        restamp_through(self.monitor, end=end, dry_run=False, api=fake_api())
+        assert station_rows(self.monitor) == expected
+
+    def test_stop_after_a_chunk_then_rerun_matches_one_pass(self):
+        start, end = date(2025, 3, 25), date(2025, 6, 5)
+        expected = single_pass(self.monitor, start, end)
+        store_legacy_bulk(self.monitor, start, end)
+        seen = []
+
+        result = restamp_through(
+            self.monitor, end=end, dry_run=False, api=fake_api(),
+            on_chunk=seen.append, should_stop=lambda: len(seen) >= 2,
+        )
+
+        assert result.stopped is True
+        assert len(result.chunks) == 2 and seen == result.chunks
+        assert [(chunk.start, chunk.end) for chunk in result.chunks] == [
+            (date(2025, 3, 25), date(2025, 3, 31)), (date(2025, 4, 1), date(2025, 4, 30)),
+        ]
+        assert result.end == date(2025, 4, 30)
+        assert stored_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30)) == new_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30))
+        assert stored_in(self.monitor, date(2025, 5, 1), end) == legacy_in(self.monitor, date(2025, 5, 1), end)
+
+        rerun = restamp_through(self.monitor, end=end, dry_run=False, api=fake_api())
+
+        assert rerun.stopped is False
+        assert station_rows(self.monitor) == expected
+
+    def test_api_failure_midway_then_rerun_matches_one_pass(self):
+        start, end = date(2025, 3, 25), date(2025, 6, 5)
+        expected = single_pass(self.monitor, start, end)
+        store_legacy_bulk(self.monitor, start, end)
+        seen = []
+
+        with pytest.raises(CIMISError):
+            restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(error_on=date(2025, 5, 10)), on_chunk=seen.append)
+
+        assert [(chunk.start, chunk.end) for chunk in seen] == [
+            (date(2025, 3, 25), date(2025, 3, 31)), (date(2025, 4, 1), date(2025, 4, 30)),
+        ]
+        assert stored_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30)) == new_in(self.monitor, date(2025, 3, 25), date(2025, 4, 30))
+        assert stored_in(self.monitor, date(2025, 5, 1), end) == legacy_in(self.monitor, date(2025, 5, 1), end)
+
+        restamp_through(self.monitor, end=end, dry_run=False, api=fake_api())
+
+        assert station_rows(self.monitor) == expected
+
+    def test_short_answer_stops_before_that_chunk(self):
+        start, end = date(2025, 4, 28), date(2025, 5, 3)
+        store_legacy_bulk(self.monitor, start, end)
+        answered = set(dates(start, end)) - {date(2025, 5, 2)}
+
+        with pytest.raises(ShortAnswer, match='2025-05-02'):
+            restamp_through(self.monitor, end=end, dry_run=False, api=fake_api(days=answered))
+
+        assert stored_in(self.monitor, start, date(2025, 4, 30)) == new_in(self.monitor, start, date(2025, 4, 30))
+        assert stored_in(self.monitor, date(2025, 5, 1), end) == legacy_in(self.monitor, date(2025, 5, 1), end)
+
+    def test_today_moving_during_the_last_chunk_replans_it(self):
+        start = date(2025, 11, 28)
+        store_legacy(self.monitor, list(dates(start, date(2025, 12, 1))))
+        clock = {'today': date(2025, 12, 1)}
+        real_write_chunk = restamp.write_chunk
+
+        def midnight_passes_in_the_write(*args, **kwargs):
+            clock['today'] = date(2025, 12, 2)
+            return real_write_chunk(*args, **kwargs)
+
+        api = fake_api()
+        with patch.object(restamp, 'today', side_effect=lambda: clock['today']), \
+                patch.object(restamp, 'now', return_value=NOT_QUIET), \
+                patch.object(restamp, 'write_chunk', side_effect=midnight_passes_in_the_write):
+            result = restamp_station(self.monitor, dry_run=False, api=api, sleep=MagicMock())
+
+        assert requested(api) == [(start, date(2025, 12, 1)), (start, date(2025, 12, 2))]
+        assert [(chunk.start, chunk.end) for chunk in result.chunks] == [(start, date(2025, 12, 2))]
+        assert result.end == date(2025, 12, 2)
+        assert station_rows(self.monitor) == single_pass(self.monitor, start, date(2025, 12, 2))
+        first_hour = self.monitor.parse_timestamp(make_record(date(2025, 12, 2), '0100'))
+        assert first_hour in station_rows(self.monitor)[entry_models.Temperature]
+
+    def test_other_stations_and_repeated_labels_in_an_answer(self):
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        store_legacy(self.monitor, days)
+        other = [make_record(day, hour, station='9', temp=10) for day in days for hour in HOURS]
+        repeat = make_record(days[1], '1200', temp=99.9)
+
+        result = restamp_through(self.monitor, end=days[-1], dry_run=False, api=fake_api(extra=[*other, repeat]))
+
+        expected = single_pass(self.monitor, *days)
+        expected[entry_models.Temperature][self.monitor.parse_timestamp(repeat)] = Decimal('99.9')
+        assert station_rows(self.monitor) == expected
+        assert result.labels == 49
+
+    def test_waits_outside_quiet_windows_for_the_live_chunk(self):
+        store_legacy(self.monitor, [date(2025, 7, 28), date(2025, 8, 2)])
+        # 19:42 then 19:50 Pacific (PDT) on today.
+        clock = [datetime(2025, 8, 3, 2, 42, tzinfo=dt_timezone.utc), datetime(2025, 8, 3, 2, 50, tzinfo=dt_timezone.utc)]
+        sleep = MagicMock()
+        order = []
+        real_write_chunk = restamp.write_chunk
+
+        def write(*args, **kwargs):
+            order.append(('write', args[1]))
+            return real_write_chunk(*args, **kwargs)
+
+        sleep.side_effect = lambda seconds: order.append(('sleep', seconds))
+        with through(date(2025, 8, 2)), patch.object(restamp, 'now', side_effect=clock), \
+                patch.object(restamp, 'write_chunk', side_effect=write):
+            restamp_station(self.monitor, dry_run=False, api=fake_api(), pause=5, sleep=sleep)
+
+        assert order == [
+            ('write', date(2025, 7, 28)), ('sleep', 5), ('sleep', 30), ('write', date(2025, 8, 1)),
+        ]
+
+    def test_quiet_windows(self):
+        pacific = lambda h, m: localtime(datetime(2025, 8, 3, 0, 0, tzinfo=dt_timezone.utc)).replace(hour=h, minute=m)
+        assert not restamp.in_quiet_window(pacific(19, 39))
+        assert restamp.in_quiet_window(pacific(19, 40))
+        assert restamp.in_quiet_window(pacific(19, 49))
+        assert not restamp.in_quiet_window(pacific(19, 50))
+        assert restamp.in_quiet_window(datetime(2025, 8, 3, 12, 0, tzinfo=dt_timezone.utc))
+        assert restamp.in_quiet_window(datetime(2025, 8, 3, 12, 9, tzinfo=dt_timezone.utc))
+        assert not restamp.in_quiet_window(datetime(2025, 8, 3, 12, 10, tzinfo=dt_timezone.utc))
+        assert not restamp.in_quiet_window(datetime(2025, 8, 3, 11, 59, tzinfo=dt_timezone.utc))
+
+    def test_pause_between_chunks_not_after_the_last(self):
+        store_legacy(self.monitor, [date(2025, 3, 30), date(2025, 6, 2)])
+        sleep = MagicMock()
+
+        result = restamp_through(self.monitor, end=date(2025, 6, 2), dry_run=False, api=fake_api(), pause=5, sleep=sleep)
+
+        assert len(result.chunks) == 4
+        assert [call.args for call in sleep.call_args_list] == [(5,)] * 3
+
+    def test_dry_run_fetches_checks_and_writes_nothing(self):
+        start, end = date(2025, 3, 30), date(2025, 4, 2)
+        store_legacy(self.monitor, list(dates(start, end)))
+        before = all_rows(self.monitor)
+        latest_before = latest(self.monitor)
+        sleep = MagicMock()
+        api = fake_api()
+
+        with patch.object(restamp, 'write_chunk') as write:
+            result = restamp_through(self.monitor, end=end, dry_run=True, api=api, pause=5, sleep=sleep)
+
+        write.assert_not_called()
+        assert requested(api) == [(start, date(2025, 3, 31)), (date(2025, 4, 1), end)]
+        for chunk in result.chunks:
+            assert chunk.labels == 48
+            assert chunk.deleted_by_type['temperature'] == 48
+            assert chunk.deleted_by_type['humidity'] == 48
+            assert chunk.deleted == 96
+            assert chunk.written == 0
+        assert result.deleted == 192
+        assert [call.args for call in sleep.call_args_list] == [(5,)]
+        assert all_rows(self.monitor) == before
+        assert latest(self.monitor) == latest_before
+
+        with pytest.raises(ShortAnswer):
+            restamp_through(self.monitor, end=end, dry_run=True, api=fake_api(days={start}))
+
+
 class RestampCommandTests(TestCase):
     def test_command_requires_monitor(self):
         with pytest.raises(CommandError):
@@ -400,7 +692,8 @@ class RestampCommandTests(TestCase):
         store_legacy(monitor, days)
         out = StringIO()
 
-        with patch('camp.apps.monitors.cimis.restamp.CIMISAPI', return_value=fake_api()), through(days[-1]):
+        with patch('camp.apps.monitors.cimis.restamp.CIMISAPI', return_value=fake_api()), through(days[-1]), \
+                patch('camp.apps.monitors.cimis.restamp.now', return_value=NOT_QUIET):
             call_command('restamp_cimis', f'--monitor={monitor.pk}', stdout=out)
 
         output = out.getvalue()
@@ -601,6 +894,11 @@ class WriteChunkTests(TestCase):
         assert len(stamps) == 144
 
     def test_live_row_inside_the_window_is_updated_not_an_error(self):
+        '''
+        A row that is present in the window when the insert runs (here made
+        right after the delete, inside the chunk's transaction) is updated by
+        the upsert rather than failing the chunk on the unique key.
+        '''
         days = [date(2025, 7, 15), date(2025, 7, 16)]
         store_legacy(self.monitor, days)
         records = chunk_records(days[0], days[1], temp_offset=1)
@@ -609,7 +907,7 @@ class WriteChunkTests(TestCase):
         raw_delete = QuerySet._raw_delete
         inserted = []
 
-        def delete_then_live_insert(queryset, using):
+        def delete_then_insert(queryset, using):
             count = raw_delete(queryset, using)
             if queryset.model is entry_models.Temperature and not inserted:
                 inserted.append(entry_models.Temperature.objects.create(
@@ -618,7 +916,7 @@ class WriteChunkTests(TestCase):
                 ))
             return count
 
-        with patch.object(QuerySet, '_raw_delete', delete_then_live_insert):
+        with patch.object(QuerySet, '_raw_delete', delete_then_insert):
             write_chunk(self.monitor, days[0], days[1], records)
 
         assert inserted
@@ -646,6 +944,34 @@ class WriteChunkTests(TestCase):
 
         rebuild.assert_not_called()
         assert latest(self.monitor) == before
+
+    def test_latest_entry_rebuilt_when_the_chunk_writes_newer_rows(self):
+        july = (date(2025, 7, 30), date(2025, 7, 31))
+        august = (date(2025, 8, 1), date(2025, 8, 2))
+        store_legacy(self.monitor, [*july])
+
+        write_chunk(self.monitor, *august, chunk_records(*august))
+
+        newest = self.monitor.parse_timestamp(make_record(august[1], '2400'))
+        for EntryModel in (entry_models.Temperature, entry_models.Humidity):
+            row = LatestEntry.objects.get(monitor=self.monitor, entry_type=EntryModel.entry_type)
+            assert row.timestamp == newest
+            assert EntryModel.objects.get(pk=row.entry_id).timestamp == newest
+
+    def test_latest_entry_created_when_missing(self):
+        days = (date(2025, 8, 1), date(2025, 8, 2))
+        store_legacy(self.monitor, list(days))
+        LatestEntry.objects.filter(monitor=self.monitor, entry_type='humidity').delete()
+        records = chunk_records(*days)
+        for record in records:
+            record['HlyVapPres'] = {'Value': '1.234', 'Qc': ' '}
+
+        write_chunk(self.monitor, *days, records)
+
+        newest = self.monitor.parse_timestamp(make_record(days[1], '2400'))
+        for entry_type in ('temperature', 'humidity', 'vaporpressure'):
+            row = LatestEntry.objects.get(monitor=self.monitor, entry_type=entry_type)
+            assert row.timestamp == newest
 
     def test_today_moved_rolls_back(self):
         days = [date(2026, 11, 27), date(2026, 11, 28)]

@@ -2,10 +2,19 @@
 Re-pull a CIMIS station's stored history and stamp it at the start of each
 hour (CIMIS.parse_timestamp), replacing rows stamped the old way
 (CIMIS.legacy_timestamp: end of the hour on the Pacific wall clock).
+
+The history is re-stamped in chunks, from the first stored date through today
+(Pacific): one API request and one short transaction each. A chunk starts on
+the first stored date or on a boundary (a month 1st whose 00:00 Pacific is
+PDT), where the old and new stamps name the same instant, so no row straddles
+two chunks. Each chunk deletes its window and writes the same rows whether it
+held old rows, new rows or both, so chunks can be run in any order and any
+number of times: a stopped or failed run is finished by running it again.
 '''
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone as dt_timezone
+import time as time_module
 from time import perf_counter
 
 import sentry_sdk
@@ -14,6 +23,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Min
 from django.db.models.functions import ExtractHour, TruncDate
+from django.utils import timezone
 
 from camp.apps.monitors.cimis.api import CIMISAPI
 from camp.apps.monitors.cimis.models import CIMIS
@@ -33,6 +43,10 @@ class RestampResult:
     deleted_by_type: dict = field(default_factory=dict)
     # Malformed records skipped, as the live ingest skips them.
     skipped: int = 0
+    # The chunks finished, in order.
+    chunks: list = field(default_factory=list)
+    # should_stop() ended the run after the last of `chunks`.
+    stopped: bool = False
 
 
 @dataclass
@@ -110,22 +124,19 @@ def first_stored_date(monitor):
 
 
 def fetch_records(monitor, start, end, api):
-    '''Every record for this station from start to end, one API call per date.'''
-    records = []
-    day = start
-    while day <= end:
-        providers = api.get_hourly_data(
-            station_numbers=[monitor.station_number],
-            start_date=day,
-            end_date=day,
-            data_items=list(CIMIS.ENTRY_MAP.keys()),
-        )
-        for provider in providers:
-            for record in provider.get('Records', []):
-                if record.get('Station') == monitor.station_number:
-                    records.append(record)
-        day += timedelta(days=1)
-    return records
+    '''This station's records from start to end, in one API request.'''
+    providers = api.get_hourly_data(
+        station_numbers=[monitor.station_number],
+        start_date=start,
+        end_date=end,
+        data_items=list(CIMIS.ENTRY_MAP.keys()),
+    )
+    return [
+        record
+        for provider in providers
+        for record in provider.get('Records', [])
+        if record.get('Station') == monitor.station_number
+    ]
 
 
 def stored_dates(monitor, start, end):
@@ -157,21 +168,8 @@ def check_answer(monitor, start, end, records):
         more = f' (and {len(missing) - 10} more)' if len(missing) > 10 else ''
         raise ShortAnswer(
             f'CIMIS returned no labels for {len(missing)} date(s) with stored rows: {shown}{more}. '
-            'Nothing written for this station.'
+            'Nothing written for these dates; earlier chunks are kept.'
         )
-
-
-def write_record(monitor, record):
-    '''
-    handle_payload, skipping a malformed record the way the live ingest does
-    (process_cimis_data). Those errors are raised before any SQL, so catching
-    them inside the transaction is safe; database errors still abort it.
-    '''
-    try:
-        return len(monitor.handle_payload(record)), 0
-    except (KeyError, ValueError, TypeError, AttributeError):
-        sentry_sdk.capture_exception()
-        return 0, 1
 
 
 def delete_window(monitor, start, end):
@@ -198,6 +196,32 @@ def rebuild_latest_entries(monitor):
 
 def today():
     return localtime().date()
+
+
+def now():
+    return timezone.now()
+
+
+QUIET_WAIT_SECONDS = 30
+
+
+def in_quiet_window(moment):
+    '''
+    When the live ingest writes: the :45 hourly import (local minute 40-49)
+    and finalize_cimis_data (12:00-12:09 UTC).
+    '''
+    if 40 <= localtime(moment).minute <= 49:
+        return True
+    utc_moment = moment.astimezone(dt_timezone.utc)
+    return utc_moment.hour == 12 and utc_moment.minute <= 9
+
+
+def wait_for_quiet(sleep, on_wait=None):
+    '''Sleep in 30 s steps while the live ingest may be writing.'''
+    while in_quiet_window(now()):
+        if on_wait is not None:
+            on_wait()
+        sleep(QUIET_WAIT_SECONDS)
 
 
 UNIQUE_FIELDS = ['monitor', 'timestamp', 'sensor', 'stage', 'processor']
@@ -246,6 +270,31 @@ def count_window(monitor, start, end):
     }
 
 
+def latest_is_stale(monitor, rows, window_start, window_end, entry_types):
+    '''
+    Whether the chunk may have changed the station's LatestEntry rows: one
+    points into the window (its entry was deleted), the chunk wrote a row
+    newer than it, or it wrote rows of an entry type that has none.
+    '''
+    newest_stored = {}
+    for entry_type, timestamp in (
+        LatestEntry.objects
+        .filter(monitor_id=monitor.pk, entry_type__in=entry_types)
+        .values_list('entry_type', 'timestamp')
+    ):
+        if window_start <= timestamp <= window_end:
+            return True
+        newest_stored[entry_type] = max(timestamp, newest_stored.get(entry_type, timestamp))
+
+    for EntryModel, entries in rows.items():
+        if not entries:
+            continue
+        stored = newest_stored.get(EntryModel.entry_type)
+        if stored is None or max(entries) > stored:
+            return True
+    return False
+
+
 def write_chunk(monitor, start, end, records, today_is=None):
     '''
     Replace the station's rows in the delete window of [start, end] with the
@@ -286,13 +335,7 @@ def write_chunk(monitor, start, end, records, today_is=None):
             )
             written += len(entries)
 
-        latest_in_window = LatestEntry.objects.filter(
-            monitor_id=monitor.pk,
-            entry_type__in=entry_types,
-            timestamp__gte=window_start,
-            timestamp__lte=window_end,
-        ).exists()
-        if latest_in_window:
+        if latest_is_stale(monitor, rows, window_start, window_end, entry_types):
             rebuild_latest_entries(monitor)
 
     return ChunkResult(
@@ -302,58 +345,95 @@ def write_chunk(monitor, start, end, records, today_is=None):
     )
 
 
-def restamp_station(monitor: CIMIS, dry_run: bool, api: CIMISAPI | None = None) -> RestampResult:
+def restamp_station(
+    monitor: CIMIS,
+    dry_run: bool,
+    api: CIMISAPI | None = None,
+    pause: float = 5.0,
+    on_chunk=None,
+    should_stop=lambda: False,
+    sleep=time_module.sleep,
+    on_wait=None,
+) -> RestampResult:
     '''
     Re-stamp everything from the station's first stored date through today
-    (Pacific). Always through today: the window ends at the old stamp of
-    (end, 2400), which is 00:00 of the next day, and in PST that is also the
-    new stamp of the next day's 0100. With a past end, a next day already
-    ingested the new way would lose that hour (deleted, not re-fetched).
-    Through today, the next day's 0100 is still in the future.
+    (Pacific), chunk by chunk. Always through today: a window ends at the old
+    stamp of (end, 2400), which is 00:00 of the next day, and in PST that is
+    also the new stamp of the next day's 0100. With a past end, a next day
+    already ingested the new way would lose that hour (deleted, not
+    re-fetched). Through today, the next day's 0100 is still in the future.
+
+    Today is read again for every chunk, never fixed at the start: each chunk
+    runs from where the last ended to the next boundary or the current today,
+    and the station is done when a chunk ended on the current today. A chunk
+    ending on today is written with today_is, so a Pacific midnight passing
+    before its delete rolls it back (TodayMoved) and it is planned again.
+
+    Per chunk: one request, check_answer, then the dry run counts the window
+    while the real run waits out the live ingest's quiet windows (chunks
+    holding yesterday or today) and writes the chunk. Then on_chunk(result);
+    should_stop() ends the run there (stopped=True); otherwise it sleeps
+    `pause` seconds unless that was the last chunk. ShortAnswer and API
+    errors propagate with the earlier chunks committed; running again
+    finishes the station.
     '''
-    end = today()
     start = first_stored_date(monitor)
-    if start is None or start > end:
-        return RestampResult(monitor_id=monitor.pk, start=start, end=end, labels=0, deleted=0, written=0)
+    if start is None or start > today():
+        return RestampResult(monitor_id=monitor.pk, start=start, end=today(), labels=0, deleted=0, written=0)
 
-    # Fetch everything before touching the database: an API error leaves
-    # the station as it was.
-    api = api or CIMISAPI()
-    records = fetch_records(monitor, start, end, api)
-    check_answer(monitor, start, end, records)
+    api = api or CIMISAPI(retries=4)
+    chunks = []
+    stopped = False
+    chunk_start = start
+    while True:
+        planned_today = today()
+        end = chunk_end(chunk_start, planned_today)
 
-    window_start, window_end = delete_window(monitor, start, end)
-    querysets = {
-        EntryModel: EntryModel.objects.filter(
-            monitor_id=monitor.pk,
-            timestamp__gte=window_start,
-            timestamp__lte=window_end,
-        )
-        for EntryModel in CIMIS.ENTRY_CONFIG
-    }
+        began = perf_counter()
+        records = fetch_records(monitor, chunk_start, end, api)
+        fetch_seconds = perf_counter() - began
+        check_answer(monitor, chunk_start, end, records)
 
-    if dry_run:
-        deleted_by_type = {EntryModel.entry_type: qs.count() for EntryModel, qs in querysets.items()}
-        return RestampResult(
-            monitor_id=monitor.pk, start=start, end=end, labels=len(records),
-            deleted=sum(deleted_by_type.values()), written=0, deleted_by_type=deleted_by_type,
-        )
+        if dry_run:
+            deleted_by_type = count_window(monitor, chunk_start, end)
+            result = ChunkResult(
+                start=chunk_start, end=end, labels=len(records),
+                deleted=sum(deleted_by_type.values()), written=0, skipped=0,
+                deleted_by_type=deleted_by_type,
+            )
+        else:
+            if end >= today() - timedelta(days=1):
+                wait_for_quiet(sleep, on_wait)
+            try:
+                result = write_chunk(
+                    monitor, chunk_start, end, records,
+                    today_is=end if end == planned_today else None,
+                )
+            except TodayMoved:
+                continue
+        result.fetch_seconds = fetch_seconds
+        chunks.append(result)
 
-    deleted_by_type = {}
-    written = skipped = 0
-    with transaction.atomic():
-        for EntryModel, qs in querysets.items():
-            _total, per_model = qs.delete()
-            deleted_by_type[EntryModel.entry_type] = per_model.get(EntryModel._meta.label, 0)
+        last = end >= today()
+        if on_chunk is not None:
+            on_chunk(result)
+        if should_stop():
+            stopped = True
+            break
+        if last:
+            break
+        sleep(pause)
+        chunk_start = end + timedelta(days=1)
 
-        for record in records:
-            record_written, record_skipped = write_record(monitor, record)
-            written += record_written
-            skipped += record_skipped
-
-        rebuild_latest_entries(monitor)
-
+    deleted_by_type = Counter()
+    for chunk in chunks:
+        deleted_by_type.update(chunk.deleted_by_type)
     return RestampResult(
-        monitor_id=monitor.pk, start=start, end=end, labels=len(records),
-        deleted=sum(deleted_by_type.values()), written=written, deleted_by_type=deleted_by_type, skipped=skipped,
+        monitor_id=monitor.pk, start=start, end=chunks[-1].end,
+        labels=sum(chunk.labels for chunk in chunks),
+        deleted=sum(chunk.deleted for chunk in chunks),
+        written=sum(chunk.written for chunk in chunks),
+        skipped=sum(chunk.skipped for chunk in chunks),
+        deleted_by_type=dict(deleted_by_type),
+        chunks=chunks, stopped=stopped,
     )
