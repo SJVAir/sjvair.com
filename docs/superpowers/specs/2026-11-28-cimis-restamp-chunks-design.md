@@ -154,10 +154,17 @@ more; if it moved past the chunk's end, the chunk is rolled back and re-planned.
 
 ### Per chunk
 
-1. One `get_hourly_data` request for the chunk's dates (start and end).
-2. `check_answer` for the chunk's dates: a stored date with no labels stops the
-   station before this chunk is written (`ShortAnswer`), with earlier chunks
-   committed.
+1. One `get_hourly_data` request for the chunk's dates (start and end). For the
+   two chunks holding yesterday and today, the quiet-window wait (below) comes
+   before the request, and the request is made again, after another wait, when
+   the clock entered a quiet window during it.
+2. `check_answer` for the chunk's dates: each stored date must come back with at
+   least as many distinct labels as it has distinct stored hours (Pacific hours
+   1-23, as `stored_hours` counts them); otherwise the station stops
+   before this chunk is written (`ShortAnswer`, naming each short date as
+   `date (got of stored)`), with earlier chunks committed. CIMIS answers all 24
+   labels of a date, future hours included with empty values, so a full answer
+   always passes; a date answered in part no longer slips through.
 3. Turn records into rows with the live ingest's rules: one function shared with
    `handle_payload` (below). A malformed record is counted as skipped, with a
    Sentry event, as now; the readings it yielded before the error are kept, as
@@ -179,9 +186,13 @@ more; if it moved past the chunk's end, the chunk is rolled back and re-planned.
 6. Pause `--pause` seconds (default 5), unless it was the station's last chunk.
 
 The two chunks that hold yesterday and today are where the live ingest writes.
-Before writing either, the command waits while the minute is :40–:49 (the
+Before fetching either, the command waits while the minute is :40–:49 (the
 `:45` import) or the UTC time is 12:00–12:09 (`finalize_cimis_data`), printing that
-it is waiting. With the upsert, a collision never fails the re-stamp. The live
+it is waiting. Waiting after the fetch instead would write an answer read before
+the live task ran, wiping the hours or QC revisions it had just written (for
+yesterday's labels nothing re-fetches them), so when the clock is in a quiet
+window once the answer has arrived, the command waits again and fetches again
+before writing. With the upsert, a collision never fails the re-stamp. The live
 side is unchanged: if it read a legacy row that the chunk then deletes, its
 `save()` falls back to an INSERT and raises `IntegrityError`, which ends that
 hourly import run for every station; the next run self-heals it, as documented
@@ -200,7 +211,9 @@ the same place.
 
 `CIMISAPI` gets a timeout (connect 10 s, read 120 s) and retries each request on
 connection errors, timeouts, HTTP 429 and 5xx (CIMIS documents a 503 for high
-traffic): 4 retries with backoff of 10, 30, 90 and 270 s, each logged. A 4xx other
+traffic), on a body cut off mid-read (`ChunkedEncodingError`) and on a 2xx whose
+body isn't JSON: 4 retries with backoff of 10, 30, 90 and 270 s, each logged. The
+`CIMISError` raised when they run out is chained to the last error (`from err`). A 4xx other
 than 429 is not retried and raises with CIMIS's error text (so an ERR2112 says
 what CIMIS said). When retries run out, the station stops with its finished
 chunks committed, and the command goes on to the next station and lists the
@@ -234,14 +247,17 @@ the anti-goal above, and the time saved is small.
 
 `--dry-run` makes the same requests with the same pauses and retries, runs
 `check_answer` for every chunk, and prints each chunk with the rows the real run
-would delete and the labels it got. It writes nothing. It costs about as much API
+would delete, the labels it got and the malformed records the real run would skip
+(it builds the rows, without writing them). It writes nothing. It doesn't wait for
+the quiet windows, since it writes nothing. It costs about as much API
 time as the real run (41 requests for a 5-year station) and almost no
 database time: a count per chunk. That checks the API's answers before the real
 run, which is its point.
 
 ### Output
 
-Per station: the first stored date, the planned chunks, then one line per chunk
+Per station: the first stored date, the planned chunks (their count, then one
+`    {start}..{end}` line each), then one line per chunk
 as above, then the station's totals (rows in the window per entry type, rows
 written, records skipped, time). The existing summary lines stay; the per-chunk
 lines are added. The wrapper (data-dashboard's `post_deploy.py`, outside this
@@ -310,11 +326,17 @@ median 1.82 s, monitor list 0.38 s).
   delete is updated, not an error.
 - `LatestEntry` points at existing entries with the newest timestamps, including
   for a station whose newest row is in an early chunk.
-- Client: timeout passed; retries on connection error, timeout, 429, 503 with
-  backoff (sleep patched); no retry on another 4xx, whose text is raised; gives up
-  after 4 retries.
-- Command: per-chunk output, `--pause`, a stop signal ends after the chunk, the
-  dry run writes nothing and reports per chunk, existing command tests kept.
+- Client: timeout passed; retries on connection error, timeout, a cut-off body,
+  a non-JSON 2xx, 429, 503 with backoff (sleep patched); no retry on another 4xx,
+  whose text is raised; gives up after 4 retries, chained to the last error.
+- Answer check: a date answered in part is a short answer; full answers on the
+  DST days pass.
+- Live chunks: the wait comes before the fetch, and a quiet window entered during
+  the fetch makes it fetch again, writing the second answer.
+- Command: the planned chunks and per-chunk output, `--pause`, a stop signal ends
+  after the chunk (also one during the pause between stations, before the next
+  station), the dry run writes nothing and reports per chunk with its skips,
+  existing command tests kept.
 - Rebuild: the sync monitor path calls `backfill_monitor_hours` once per Pacific
   month, clipped to the range, and writes the same hourly rows as one call over
   the whole range (a range starting and ending mid-month, across a DST change).

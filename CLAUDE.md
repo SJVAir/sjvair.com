@@ -178,20 +178,23 @@ Order for an environment: deploy, `restamp_cimis` per station, then rebuild per 
 docker compose run --rm web python manage.py restamp_cimis --monitor <id> --dry-run
 docker compose run --rm web python manage.py restamp_cimis --monitor <id> [--monitor <id> ...]
 
-# 2. Build the summaries (per station, from the first CIMIS date)
-docker compose run --rm web python manage.py rebuild_summaries <first CIMIS date> <today> \
+# 2. Build the summaries (per station, from the first CIMIS date; the end is exclusive, so
+#    pass tomorrow, the Pacific date after today, to rebuild today's hours too)
+docker compose run --rm web python manage.py rebuild_summaries <first CIMIS date> <tomorrow> \
   --monitor <id> --monitors-only
 ```
 
 `restamp_cimis` (`camp/apps/monitors/cimis/restamp.py`) works through a station chunk by chunk,
 from its first stored date through today (Pacific). A chunk starts on the first stored date or on a
 month 1st whose midnight is PDT (old and new stamps name the same instant there, so no row
-straddles two chunks), so each winter is one chunk (at most 209 days, under CIMIS's 5,020
-station-hours per request). Per chunk: one request (10 s connect / 120 s read timeout, 4 retries
-with 10/30/90/270 s backoff on connection errors, timeouts, 429 and 5xx), a check that every
-stored date came back with labels, then one short transaction (delete the window, bulk upsert,
-rebuild `LatestEntry` if it moved), then `--pause SECONDS` (default 5, also between stations).
-Malformed records are skipped and counted. A stop (SIGINT, SIGTERM or SIGHUP, as when a
+straddles two chunks), so each winter is one chunk (at most 152 days; no chunk can pass 209 days,
+under CIMIS's 5,020 station-hours per request). It prints the planned chunks first. Per chunk: one
+request (10 s connect / 120 s read timeout, 4 retries with 10/30/90/270 s backoff on connection
+errors, timeouts, a body cut off mid-read, a 2xx that isn't JSON, 429 and 5xx), a check that every
+stored date came back with at least as many labels as it has stored hours (01:00-23:00 Pacific),
+then one short transaction (delete the window, bulk upsert, rebuild `LatestEntry` if it moved),
+then `--pause SECONDS` (default 5, also between stations). Malformed records are skipped and
+counted (the dry run counts them too). A stop (SIGINT, SIGTERM or SIGHUP, as when a
 `heroku run` connection drops) finishes the chunk in flight and exits with a `CommandError`; run
 the same command again to resume (finished chunks are rewritten to the same rows). A failed
 station (short answer, API error after its retries) keeps its finished chunks and prints
@@ -199,8 +202,10 @@ station (short answer, API error after its retries) keeps its finished chunks an
 The dry run makes every request (about 41 for 5 years) and counts the rows each chunk would
 replace, writing nothing: dry-run the largest station first. The chunks holding yesterday and today
 wait while the minute is :40-:49 (the live import at :45) or the UTC time is 12:00-12:09
-(`finalize_cimis_data`), printing that they are waiting; a collision may still log one
-`IntegrityError` in the live import, which its next run self-heals. The live CIMIS tasks have the
+(`finalize_cimis_data`) before their request, printing that they are waiting, and are fetched
+again (after another wait) when the clock entered that window during the request, so an answer
+older than the live task's writes is never written; a collision may still log one `IntegrityError`
+or `DoesNotExist` in the live import, which its next run self-heals. The live CIMIS tasks have the
 timeout but no retries. There is no `--end`: the delete window ends at 00:00 of the day after the
 last date, which in PST is that next day's new-style 0100 row, so a past end would delete an hour
 it never re-fetches.
