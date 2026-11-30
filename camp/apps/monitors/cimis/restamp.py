@@ -35,7 +35,8 @@ from camp.utils.datetime import localtime
 class RestampResult:
     monitor_id: str
     start: date | None
-    end: date
+    # None when a stop came before the first chunk was written.
+    end: date | None
     labels: int
     deleted: int
     written: int
@@ -45,8 +46,16 @@ class RestampResult:
     skipped: int = 0
     # The chunks finished, in order.
     chunks: list = field(default_factory=list)
-    # should_stop() ended the run after the last of `chunks`.
+    # A stop ended the run after the last of `chunks` (maybe none).
     stopped: bool = False
+
+
+class StopRequested(Exception):
+    '''
+    Raised by restamp_station's `sleep` when a stop arrived during a wait (a
+    pause, the quiet-window wait or a CIMIS retry backoff). Every wait comes
+    before a fetch or after a commit, so nothing is half written.
+    '''
 
 
 @dataclass
@@ -386,7 +395,10 @@ def restamp_station(
     writes the chunk. Then on_chunk(result);
     after a chunk that is not the last, should_stop() ends the run there
     (stopped=True); otherwise it sleeps `pause` seconds. A finished station
-    is never stopped. ShortAnswer and API
+    is never stopped. `sleep` serves every wait (the pause, the quiet-window
+    wait and, when no api is given, the CIMIS retry backoff) and may raise
+    StopRequested: the run then ends with stopped=True and the chunk being
+    fetched is not written. ShortAnswer and API
     errors propagate with the earlier chunks committed; running again
     finishes the station.
     '''
@@ -394,7 +406,7 @@ def restamp_station(
     if start is None or start > today():
         return RestampResult(monitor_id=monitor.pk, start=start, end=today(), labels=0, deleted=0, written=0)
 
-    api = api or CIMISAPI(retries=4)
+    api = api or CIMISAPI(retries=4, sleep=sleep)
     chunks = []
     stopped = False
     chunk_start = start
@@ -403,15 +415,19 @@ def restamp_station(
         end = chunk_end(chunk_start, planned_today)
 
         live = not dry_run and end >= planned_today - timedelta(days=1)
-        while True:
-            if live:
-                wait_for_quiet(sleep, on_wait)
-            began = perf_counter()
-            records = fetch_records(monitor, chunk_start, end, api)
-            fetch_seconds = perf_counter() - began
-            # The live task may have written after this answer was read.
-            if not (live and in_quiet_window(now())):
-                break
+        try:
+            while True:
+                if live:
+                    wait_for_quiet(sleep, on_wait)
+                began = perf_counter()
+                records = fetch_records(monitor, chunk_start, end, api)
+                fetch_seconds = perf_counter() - began
+                # The live task may have written after this answer was read.
+                if not (live and in_quiet_window(now())):
+                    break
+        except StopRequested:
+            stopped = True
+            break
         check_answer(monitor, chunk_start, end, records)
 
         if dry_run:
@@ -442,14 +458,18 @@ def restamp_station(
         if should_stop():
             stopped = True
             break
-        sleep(pause)
+        try:
+            sleep(pause)
+        except StopRequested:
+            stopped = True
+            break
         chunk_start = end + timedelta(days=1)
 
     deleted_by_type = Counter()
     for chunk in chunks:
         deleted_by_type.update(chunk.deleted_by_type)
     return RestampResult(
-        monitor_id=monitor.pk, start=start, end=chunks[-1].end,
+        monitor_id=monitor.pk, start=start, end=chunks[-1].end if chunks else None,
         labels=sum(chunk.labels for chunk in chunks),
         deleted=sum(chunk.deleted for chunk in chunks),
         written=sum(chunk.written for chunk in chunks),

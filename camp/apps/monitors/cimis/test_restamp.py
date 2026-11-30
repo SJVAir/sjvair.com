@@ -6,6 +6,7 @@ from io import StringIO
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from django.contrib.gis.geos import Point
 from django.db.models.query import QuerySet
@@ -18,7 +19,7 @@ from camp.apps.monitors.cimis.api import CIMISError
 from camp.apps.monitors.cimis.models import CIMIS
 from camp.apps.monitors.cimis import restamp
 from camp.apps.monitors.cimis.restamp import (
-    MAX_CHUNK_DAYS, ChunkResult, RestampResult, ShortAnswer, TodayMoved, count_window, delete_window,
+    MAX_CHUNK_DAYS, ChunkResult, RestampResult, ShortAnswer, StopRequested, TodayMoved, count_window, delete_window,
     is_boundary, plan_chunks, restamp_station, write_chunk,
 )
 from camp.apps.monitors.models import LatestEntry, Monitor
@@ -704,6 +705,61 @@ class RestampChunkLoopTests(TestCase):
         assert len(result.chunks) == 4
         assert [call.args for call in sleep.call_args_list] == [(5,)] * 3
 
+    def test_a_stop_during_the_pause_ends_the_run_after_the_written_chunk(self):
+        store_legacy(self.monitor, [date(2025, 3, 30), date(2025, 6, 2)])
+        api = fake_api()
+
+        result = restamp_through(
+            self.monitor, end=date(2025, 6, 2), dry_run=False, api=api, pause=5,
+            sleep=MagicMock(side_effect=StopRequested),
+        )
+
+        assert result.stopped is True
+        assert [(chunk.start, chunk.end) for chunk in result.chunks] == [(date(2025, 3, 30), date(2025, 3, 31))]
+        assert result.end == date(2025, 3, 31)
+        assert requested(api) == [(date(2025, 3, 30), date(2025, 3, 31))]
+
+    def test_a_stop_during_the_quiet_wait_ends_the_run_before_the_fetch(self):
+        store_legacy(self.monitor, [date(2025, 7, 28), date(2025, 8, 2)])
+        # 19:42 Pacific (PDT) on today: inside the :40-:49 window.
+        quiet = datetime(2025, 8, 3, 2, 42, tzinfo=dt_timezone.utc)
+
+        def sleep(seconds):
+            if seconds == restamp.QUIET_WAIT_SECONDS:
+                raise StopRequested
+
+        live_before = stored_in(self.monitor, date(2025, 8, 1), date(2025, 8, 2))
+        api = fake_api(temp_offset=1)
+        result = restamp_through(
+            self.monitor, end=date(2025, 8, 2), now=quiet, dry_run=False, api=api, pause=5,
+            sleep=MagicMock(side_effect=sleep),
+        )
+
+        assert result.stopped is True
+        assert requested(api) == [(date(2025, 7, 28), date(2025, 7, 31))]
+        assert [(chunk.start, chunk.end) for chunk in result.chunks] == [(date(2025, 7, 28), date(2025, 7, 31))]
+        # The live chunk is untouched.
+        assert stored_in(self.monitor, date(2025, 8, 1), date(2025, 8, 2)) == live_before
+
+    def test_a_stop_during_a_retry_backoff_ends_the_run_with_nothing_written(self):
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        store_legacy(self.monitor, days)
+        before = all_rows(self.monitor)
+        sleep = MagicMock(side_effect=StopRequested)
+        real_api = restamp.CIMISAPI
+
+        with patch.object(restamp, 'CIMISAPI', side_effect=lambda **kwargs: real_api(app_key='test-key', **kwargs)), \
+                patch('camp.apps.monitors.cimis.api.requests.Session.get', side_effect=requests.ConnectionError('boom')) as get:
+            result = restamp_through(self.monitor, end=days[-1], dry_run=False, sleep=sleep)
+
+        assert result.stopped is True
+        assert result.chunks == []
+        assert result.end is None
+        assert get.call_count == 1
+        # The first backoff, from the station's own retrying client.
+        assert [call.args for call in sleep.call_args_list] == [(10,)]
+        assert all_rows(self.monitor) == before
+
     def test_dry_run_fetches_checks_and_writes_nothing(self):
         start, end = date(2025, 3, 30), date(2025, 4, 2)
         store_legacy(self.monitor, list(dates(start, end)))
@@ -887,15 +943,16 @@ class RestampCommandTests(TestCase):
             end=days[-1], api=fake_api(station='2'),
         )
 
-        # Between the chunks of each station, and between the stations.
-        assert [call.args for call in sleep.call_args_list] == [(2.5,), (2.5,), (2.5,)]
+        # Between the chunks of each station, and between the stations, in steps of at most a second.
+        steps = [call.args[0] for call in sleep.call_args_list]
+        assert steps == [1.0, 1.0, 0.5] * 3
 
     def test_command_pause_defaults_to_five_seconds(self):
         monitor, days = self.two_chunk_station()
 
         sleep = self.run_command(f'--monitor={monitor.pk}', end=days[-1])
 
-        assert [call.args for call in sleep.call_args_list] == [(5.0,)]
+        assert [call.args for call in sleep.call_args_list] == [(1.0,)] * 5
 
     def test_command_prints_that_it_is_waiting_for_the_live_import(self):
         monitor = make_dash_station('2')
@@ -982,8 +1039,8 @@ class RestampCommandTests(TestCase):
 
         def sleep(seconds):
             pauses.append(seconds)
-            # The second pause is the one between the stations.
-            if len(pauses) == 2:
+            # Past the first station's 5 s pause: the pause between the stations.
+            if sum(pauses) > 5:
                 signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
 
         with pytest.raises(CommandError, match='Stopped after .* chunk 2025-08-01..2025-08-02; run the same'):
@@ -993,6 +1050,86 @@ class RestampCommandTests(TestCase):
             other.legacy_timestamp(make_record(day, hour, station='3'))
             for day in days for hour in HOURS
         }
+
+    def test_command_signal_during_the_quiet_wait_stops_within_a_second(self):
+        monitor = make_dash_station('2')
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        store_legacy(monitor, days)
+        before = all_rows(monitor)
+        api = fake_api()
+        steps = []
+
+        def sleep(seconds):
+            steps.append(seconds)
+            if len(steps) == 3:
+                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+
+        quiet = datetime(2025, 7, 1, 12, 5, tzinfo=dt_timezone.utc)
+        with pytest.raises(CommandError, match=re.escape(f'Stopped before {monitor.pk}; run the same command again')):
+            self.run_command(f'--monitor={monitor.pk}', end=days[-1], api=api, now=quiet, sleep=MagicMock(side_effect=sleep))
+
+        # Three 1 s steps of the 30 s wait, then the stop; nothing fetched or written.
+        assert steps == [1.0, 1.0, 1.0]
+        assert requested(api) == []
+        assert all_rows(monitor) == before
+
+    def test_command_signal_before_a_stations_first_chunk_names_that_station(self):
+        monitor = make_dash_station('2')
+        other = make_dash_station('3')
+        days = [date(2025, 7, 15), date(2025, 7, 16)]
+        store_legacy(monitor, days)
+        store_legacy(other, days)
+        other_before = all_rows(other)
+        steps = []
+
+        def sleep(seconds):
+            steps.append(seconds)
+            # Five 1 s steps of the pause between the stations, then two of the other's quiet wait.
+            if len(steps) == 7:
+                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+
+        # The first station's one (live) chunk is fetched outside the windows, before and
+        # after its fetch; the other station's live chunk then meets 12:05 UTC and waits.
+        quiet = datetime(2025, 7, 1, 12, 5, tzinfo=dt_timezone.utc)
+        moments = iter([NOT_QUIET, NOT_QUIET])
+
+        with patch('camp.apps.monitors.cimis.restamp.CIMISAPI', return_value=fake_api(station='2')), \
+                through(days[-1]), patch.object(restamp, 'now', side_effect=lambda: next(moments, quiet)), \
+                patch(f'{COMMAND}.time.sleep', MagicMock(side_effect=sleep)):
+            with pytest.raises(CommandError) as raised:
+                call_command('restamp_cimis', f'--monitor={monitor.pk}', f'--monitor={other.pk}',
+                             stdout=StringIO(), stderr=StringIO())
+
+        assert str(raised.value) == f'Stopped before {other.pk}; run the same command again to finish.'
+        assert steps == [1.0] * 7
+        assert all_rows(other) == other_before
+
+    def test_command_stop_after_a_failed_station_still_names_the_failure(self):
+        monitor, days = self.two_chunk_station()
+        other = make_dash_station('3')
+        store_legacy(other, days)
+        real_write_chunk = restamp.write_chunk
+
+        def write_then_signal(*args, **kwargs):
+            result = real_write_chunk(*args, **kwargs)
+            if args[0].pk == other.pk:
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return result
+
+        err = StringIO()
+        # The first station fails on its second chunk; the stop comes after the other's first.
+        with patch.object(restamp, 'write_chunk', side_effect=write_then_signal):
+            with pytest.raises(CommandError) as raised:
+                self.run_command(
+                    f'--monitor={monitor.pk}', f'--monitor={other.pk}', end=days[-1],
+                    api=fake_api(error_on=days[-1]), stderr=err,
+                )
+
+        assert str(raised.value) == (
+            f'Stopped after {other.pk} chunk 2025-07-15..2025-07-31; run the same command again to finish. '
+            f'Failed for: {monitor.pk}'
+        )
+        assert 'failed after 1 finished chunk(s)' in err.getvalue()
 
     def test_command_survives_a_closed_stdout(self):
         monitor, days = self.two_chunk_station()

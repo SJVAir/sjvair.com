@@ -195,8 +195,11 @@ stored date came back with at least as many labels as it has stored hours (01:00
 then one short transaction (delete the window, bulk upsert, rebuild `LatestEntry` if it moved),
 then `--pause SECONDS` (default 5, also between stations). Malformed records are skipped and
 counted (the dry run counts them too). A stop (SIGINT, SIGTERM or SIGHUP, as when a
-`heroku run` connection drops) finishes the chunk in flight and exits with a `CommandError`; run
-the same command again to resume (finished chunks are rewritten to the same rows). A failed
+`heroku run` connection drops) finishes the chunk in flight and exits with a `CommandError`; during
+a wait (the pause, the live-import wait or a retry backoff) it ends the run within a second, before
+the next request, so a chunk in flight that must be fetched again (a retry, or a live chunk whose
+fetch ran into :40-:49) is left unwritten. The error names the stations that failed earlier in the run. Run the same command
+again to resume (finished chunks are rewritten to the same rows). A failed
 station (short answer, API error after its retries) keeps its finished chunks and prints
 `failed after N finished chunk(s)`; the run goes on to the next station and lists the failures.
 The dry run makes every request (about 41 for 5 years) and counts the rows each chunk would
