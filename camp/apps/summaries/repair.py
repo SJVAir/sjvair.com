@@ -12,10 +12,16 @@ A misaligned row is deleted only when the period it stands for is one this
 run covers (see `stands_for` and `plan`); the rest are left in place and
 reported, so a run never deletes a row it has no replacement plan for.
 """
+import uuid
 from collections import defaultdict, namedtuple
 from datetime import timedelta
 
+from django.db import connection
+
+from camp.apps.monitors.models import Monitor
+from camp.apps.qaqc.models import HealthCheck
 from camp.apps.regions.models import Region
+from camp.apps.summaries.aggregators import get_monitor_weight
 from camp.apps.summaries.backfill import backfill_region_hours
 from camp.apps.summaries.models import BaseSummary, MonitorSummary, RegionSummary
 from camp.apps.summaries.selection import region_summary_entry_models
@@ -256,18 +262,29 @@ def delete_misaligned(kind, ids, misaligned, dry_run=False, progress=_noop):
     return counts
 
 
-def missing_region_hours(region_ids, start, end, progress=_noop):
+def missing_region_hours(region_ids, start, end, progress=_noop, skipped=None):
     """
-    Per region, the hours in [start, end) that have an hourly MonitorSummary
-    from a monitor inside the region but no hourly RegionSummary, as
+    Per region, the hours in [start, end) that have no hourly RegionSummary
+    and for which `compute_region_summary` would write one, as
     {region_id: [hours]}.
 
-    Each region's monitors are looked up once. The hours are then read a week
-    at a time for every region in scope together: one query for the distinct
-    (timestamp, monitor) hourly monitor rows in the week and one for the
-    distinct (region, timestamp) hourly region rows, both bounded by the
-    (resolution, timestamp) range, never a query per hour or per region. The
-    monitor query also filters by the in-scope monitors when there are at most
+    Mirrors its rules: a monitor inside the region (`region.monitors`)
+    contributes to an hour when, for some region entry type, its best hourly
+    summary (the first calibrated processor alphabetically, else raw; no
+    fallback to raw when that one is empty) has `count` above 0, and its
+    `get_monitor_weight` is above 0 (FEM/FRM always; LCS unless that hour's
+    HealthCheck scored 0; no HealthCheck row counts as healthy). An hour where
+    the region's monitors have rows but none contributes correctly has no
+    region row; pass a dict as `skipped` to get those as {region_id: [hours]}.
+
+    Each region's monitors are looked up once, then the grades of them all in
+    one query. The hours are then read a week at a time for every region in
+    scope together, never a query per hour or per region: one for the hourly
+    monitor rows (`_monitor_hours`: each (timestamp, monitor) with whether a
+    best summary has a count), one for the distinct (region, timestamp) hourly
+    region rows, and one for the week's score-0 HealthCheck rows of the
+    in-scope LCS monitors. The monitor query also filters by the in-scope
+    monitors when there are at most
     REGION_HOUR_MONITOR_FILTER_MAX of them (a county, not the whole network).
     """
     monitor_sets = {}
@@ -278,10 +295,16 @@ def missing_region_hours(region_ids, start, end, progress=_noop):
     if not monitor_sets:
         return {}
     in_scope = frozenset().union(*monitor_sets.values())
+    # One query, not a grade join per region.
+    grades = dict(Monitor.objects.with_grade().filter(pk__in=in_scope).values_list('pk', 'grade'))
     region_pks = list(monitor_sets)
-    monitor_filter = (
-        {'monitor_id__in': sorted(in_scope)} if len(in_scope) <= REGION_HOUR_MONITOR_FILTER_MAX else {}
-    )
+    filter_monitors = len(in_scope) <= REGION_HOUR_MONITOR_FILTER_MAX
+    # Each monitor's weight as get_monitor_weight gives it, worked out once: with
+    # no health check (or a score above 0), and with a score of 0. Only the
+    # monitors whose weight a score of 0 zeroes (LCS) need health checks read.
+    weighted_unchecked = frozenset(pk for pk, grade in grades.items() if get_monitor_weight(grade, None) > 0)
+    weighted_at_zero = frozenset(pk for pk, grade in grades.items() if get_monitor_weight(grade, 0) > 0)
+    lcs = sorted(in_scope - weighted_at_zero)
 
     chunks = []
     chunk_start = start
@@ -294,19 +317,23 @@ def missing_region_hours(region_ids, start, end, progress=_noop):
 
     missing = defaultdict(list)
     for n, (lo, hi) in enumerate(chunks, 1):
-        monitors_at = defaultdict(set)
-        rows = (
-            MonitorSummary.objects
-            .filter(
-                resolution=R.HOURLY, timestamp__gte=lo, timestamp__lt=hi,
-                entry_type__in=region_types, **monitor_filter,
-            )
-            .values_list('timestamp', 'monitor_id')
-            .distinct()
-        )
-        for ts, monitor_id in rows:
+        reporting = defaultdict(set)    # monitors with any hourly row
+        usable = defaultdict(set)       # monitors whose best summary for some type has a count
+        for ts, monitor_id, has_count in _monitor_hours(lo, hi, region_types, in_scope if filter_monitors else None):
             if monitor_id in in_scope:
-                monitors_at[ts].add(monitor_id)
+                reporting[ts].add(monitor_id)
+                if has_count:
+                    usable[ts].add(monitor_id)
+
+        scored_zero = defaultdict(set)
+        if lcs:
+            rows = (
+                HealthCheck.objects
+                .filter(score=0, hour__gte=lo, hour__lt=hi, monitor_id__in=lcs)
+                .values_list('hour', 'monitor_id')
+            )
+            for ts, monitor_id in rows:
+                scored_zero[ts].add(monitor_id)
 
         have = defaultdict(set)
         rows = (
@@ -318,15 +345,57 @@ def missing_region_hours(region_ids, start, end, progress=_noop):
         for region_id, ts in rows:
             have[region_id].add(ts)
 
-        hours = sorted(monitors_at)
+        # Usable monitors weighted above 0. A score above 0 keeps an LCS weight
+        # above 0, so only the score-0 rows can drop a monitor.
+        contributing = {
+            ts: (monitors & weighted_unchecked) - (scored_zero[ts] - weighted_at_zero)
+            for ts, monitors in usable.items()
+        }
+
+        hours = sorted(reporting)
         found = 0
         for region_id, monitors in monitor_sets.items():
             for ts in hours:
-                if ts not in have[region_id] and not monitors.isdisjoint(monitors_at[ts]):
+                if ts in have[region_id] or monitors.isdisjoint(reporting[ts]):
+                    continue
+                if not monitors.isdisjoint(contributing.get(ts, ())):
                     missing[region_id].append(ts)
                     found += 1
+                elif skipped is not None:
+                    skipped.setdefault(region_id, []).append(ts)
         progress(f'region hour scan: week {n}/{len(chunks)} ({found:,} missing)')
     return dict(missing)
+
+
+def _monitor_hours(lo, hi, entry_types, monitor_ids=None):
+    """
+    (timestamp, monitor_id, has_count) per hourly monitor row hour in [lo, hi):
+    has_count is true when, for some of `entry_types`, the monitor's best
+    summary that hour (as `compute_region_summary` picks it: calibrated before
+    raw, then by processor) has a count above 0. One query.
+    """
+    table = MonitorSummary._meta.db_table
+    params = [R.HOURLY, lo, hi, list(entry_types)]
+    monitor_clause = ''
+    if monitor_ids is not None:
+        # SmallUUID renders as its short form; the column wants the standard one.
+        monitor_clause = ' AND "monitor_id" = ANY(%s::uuid[])'
+        params.append(sorted(str(uuid.UUID(int=pk.int)) for pk in monitor_ids))
+    sql = f"""
+        SELECT "timestamp", "monitor_id", BOOL_OR("count" > 0)
+        FROM (
+            SELECT DISTINCT ON ("timestamp", "monitor_id", "entry_type")
+                "timestamp", "monitor_id", "count"
+            FROM "{table}"
+            WHERE "resolution" = %s AND "timestamp" >= %s AND "timestamp" < %s
+                AND "entry_type" = ANY(%s){monitor_clause}
+            ORDER BY "timestamp", "monitor_id", "entry_type", ("processor" = ''), "processor"
+        ) best
+        GROUP BY "timestamp", "monitor_id"
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        return cursor.fetchall()
 
 
 def fill_region_hours(missing, progress=_noop):

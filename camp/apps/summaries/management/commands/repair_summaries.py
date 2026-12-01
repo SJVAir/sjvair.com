@@ -91,13 +91,21 @@ class Command(ScopeMixin, BaseCommand):
 
         # 1. Missing hourly region rows
         if options['region_hours']:
-            missing = repair.missing_region_hours(region_ids, start, end, progress=progress)
+            skipped = {}
+            missing = repair.missing_region_hours(region_ids, start, end, progress=progress, skipped=skipped)
             hours = sum(len(v) for v in missing.values())
             line = f'region hour: {_count(hours, "missing hour")} in {_count(len(missing), "region")}'
             if not dry_run:
                 written = repair.fill_region_hours(missing, progress=progress)
                 line += f', {_count(written, "row")} written'
             self.stdout.write(line)
+            # Hours where every monitor with a reading is weighted 0 (LCS, health
+            # score 0) correctly have no region row; they're counted, not filled.
+            weighted_zero = sum(len(v) for v in skipped.values())
+            self.stdout.write(
+                f'region hour skipped: {_count(weighted_zero, "weighted-0 hour")} '
+                f'in {_count(len(skipped), "region")}'
+            )
 
         # 2. Per kind, per resolution from days up: delete the misaligned rows
         # standing for a covered period, then re-roll that resolution, so a

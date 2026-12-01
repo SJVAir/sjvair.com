@@ -680,9 +680,11 @@ zones are missing there; see SJVAPCD Forecast Setup).
     and nothing replaces it until that period's scheduled rollup.
   - `--region-type` covers current regions only; a retired region's rows need `--region <pk>`,
     and `check_summary_integrity` keeps reporting them until then.
-  - An hour whose monitors all have weight 0 (health score 0) correctly gets no region row,
-    so `--region-hours` keeps listing it as missing (and the integrity check does too when
-    that is true of every region in the hour).
+  - `--region-hours` lists an hour only when `compute_region_summary` would write a row
+    (`missing_region_hours` mirrors its rules: best summary per monitor with a count, weight
+    above 0). An hour whose monitors all have weight 0 (LCS, health score 0) correctly gets no
+    region row; it's counted on `region hour skipped: N weighted-0 hours in M regions`, not
+    filled. The integrity check still reports it when that is true of every region in the hour.
 
   ```bash
   docker compose run --rm web python manage.py repair_summaries 2026-10-01 2026-11-04 \

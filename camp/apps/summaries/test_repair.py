@@ -11,14 +11,17 @@ from django.test.utils import CaptureQueriesContext
 from django.db import connection, transaction
 import pytest
 
+from camp.apps.monitors.bam.models import BAM1022
 from camp.apps.monitors.purpleair.models import PurpleAir
+from camp.apps.qaqc.models import HealthCheck
 from camp.apps.regions.models import Region
 from camp.apps.summaries import repair
-from camp.apps.summaries.aggregators import compute_stats
+from camp.apps.summaries.aggregators import compute_region_summary, compute_stats
 from camp.apps.summaries.backfill import backfill_region_hours
 from camp.apps.summaries.current_periods import roll_current_periods
 from camp.apps.summaries.models import BaseSummary, MonitorSummary, RegionSummary
 from camp.apps.summaries.periods import is_period_start, iter_hours
+from camp.apps.summaries.selection import region_summary_entry_models
 from camp.apps.summaries.tasks import rollup_monitor_summaries, rollup_region_summaries
 from camp.utils.datetime import make_aware
 
@@ -451,12 +454,12 @@ class RepairSummariesTests(TestCase):
 
         small, small_sql = run()
         assert len(small_sql) == 1
-        assert '"monitor_id" IN' in small_sql[0]
+        assert '"monitor_id" = ANY' in small_sql[0]
 
         with patch.object(repair, 'REGION_HOUR_MONITOR_FILTER_MAX', 0):
             wide, wide_sql = run()
         assert len(wide_sql) == 1
-        assert '"monitor_id" IN' not in wide_sql[0]
+        assert '"monitor_id" = ANY' not in wide_sql[0]
 
         assert small == wide
         assert len(small[self.region.pk]) == 24
@@ -484,8 +487,9 @@ class RepairSummariesTests(TestCase):
         start, end = _pacific(2026, 2, 1), _pacific(2026, 3, 11)   # 38 days: 6 weeks
         with CaptureQueriesContext(connection) as ctx:
             missing = repair.missing_region_hours([self.region.pk, other.pk], start, end)
-        # regions, one monitor lookup per region, then 2 per week.
-        assert len(ctx.captured_queries) == 1 + 2 + 2 * 6
+        # regions, one monitor lookup per region, the grades, then 3 per week
+        # (monitor hours, region hours, score-0 health checks).
+        assert len(ctx.captured_queries) == 1 + 2 + 1 + 3 * 6
         hours = missing[self.region.pk]
         assert len(hours) == 24
         assert _iso(hours[0]) == '2026-03-05T00:00:00-08:00'
@@ -624,6 +628,123 @@ class RepairSummariesTests(TestCase):
         out = self._repair(start='2025-10-25', end='2025-11-02')
         assert 'current periods' not in out
         assert not MonitorSummary.objects.filter(is_partial=True).exists()
+
+
+class MissingRegionHoursWeightTests(TestCase):
+    """missing_region_hours lists exactly the hours compute_region_summary would write."""
+    fixtures = ['purple-air.yaml', 'bam1022.yaml', 'regions.yaml']
+
+    START = _pacific(2026, 3, 2)
+
+    def setUp(self):
+        self.region = Region.objects.filter(boundary__isnull=False).first()
+        point = self.region.boundary.geometry.point_on_surface
+        self.a = PurpleAir.objects.first()
+        self.a.position = point
+        self.a.save()
+        self.b = PurpleAir.objects.create(name='Second', position=point, sensor_id=81321)
+        self.fem = BAM1022.objects.first()
+        self.fem.position = point
+        self.fem.save()
+
+    def _hour(self, n):
+        return self.START + timedelta(hours=n)
+
+    def _row(self, monitor, n, entry_type='pm25', processor='', count=None):
+        stats = compute_stats([10.0 + n], 1)
+        if count is not None:
+            stats['count'] = count
+        MonitorSummary.objects.create(
+            monitor=monitor, timestamp=self._hour(n), resolution=R.HOURLY,
+            entry_type=entry_type, processor=processor, **stats,
+        )
+
+    def _score(self, monitor, n, score):
+        HealthCheck.objects.create(monitor=monitor, hour=self._hour(n), score=score)
+
+    def _expected(self, region, hours):
+        types = [m.entry_type for m in region_summary_entry_models()]
+        missing, skipped = [], []
+        for ts in hours:
+            if RegionSummary.objects.filter(region=region, timestamp=ts, resolution=R.HOURLY).exists():
+                continue
+            if not MonitorSummary.objects.filter(
+                resolution=R.HOURLY, timestamp=ts, monitor__in=region.monitors,
+                entry_type__in=types,
+            ).exists():
+                continue
+            if any(compute_region_summary(region, ts, t) for t in types):
+                missing.append(ts)
+            else:
+                skipped.append(ts)
+        return missing, skipped
+
+    def test_scan_matches_compute_region_summary(self):
+        # 0: every monitor weighted 0
+        self._row(self.a, 0); self._score(self.a, 0, 0)
+        self._row(self.b, 0); self._score(self.b, 0, 0)
+        # 1: one FEM among failing LCS
+        self._row(self.a, 1); self._score(self.a, 1, 0)
+        self._row(self.fem, 1); self._score(self.fem, 1, 0)
+        # 2: no HealthCheck row counts as healthy
+        self._row(self.a, 2)
+        # 3: calibrated count 0 wins over raw count > 0
+        self._row(self.a, 3, processor='PM25_Cal', count=0)
+        self._row(self.a, 3)
+        # 4: the first calibrated processor alphabetically is the one used
+        self._row(self.a, 4, processor='A_Cal', count=0)
+        self._row(self.a, 4, processor='B_Cal')
+        # 5: mixed types, the usable type belongs to a monitor weighted above 0
+        self._row(self.a, 5, entry_type='o3', processor='O3_Cal', count=0)
+        self._row(self.b, 5); self._score(self.b, 5, 1)
+        # 6: mixed types, one monitor: pm25 unusable, o3 usable
+        self._row(self.a, 6, processor='PM25_Cal', count=0)
+        self._row(self.a, 6, entry_type='o3')
+        # 7: mixed types, the only usable type is on a monitor weighted 0
+        self._row(self.a, 7, entry_type='o3'); self._score(self.a, 7, 0)
+        self._row(self.b, 7, processor='PM25_Cal', count=0)
+        # 8: a score above 0 is still weighted
+        self._row(self.a, 8); self._score(self.a, 8, 1)
+        # 9: the region already has a row
+        self._row(self.a, 9)
+        grades = dict(self.region.monitors.with_grade().values_list('pk', 'grade'))
+        assert backfill_region_hours(self.region, [self._hour(9)], grades) == 1
+
+        hours = [self._hour(n) for n in range(10)]
+        expected_missing, expected_skipped = self._expected(self.region, hours)
+        assert expected_missing == [self._hour(n) for n in (1, 2, 5, 6, 8)]
+        assert expected_skipped == [self._hour(n) for n in (0, 3, 4, 7)]
+
+        for monitor_filter_max in (repair.REGION_HOUR_MONITOR_FILTER_MAX, 0):
+            skipped = {}
+            with patch.object(repair, 'REGION_HOUR_MONITOR_FILTER_MAX', monitor_filter_max):
+                missing = repair.missing_region_hours(
+                    [self.region.pk], self.START, self.START + timedelta(days=1), skipped=skipped,
+                )
+            assert missing == {self.region.pk: expected_missing}
+            assert skipped == {self.region.pk: expected_skipped}
+
+        # The fill writes a row for every listed hour, so a second scan finds nothing.
+        repair.fill_region_hours(missing)
+        skipped = {}
+        assert repair.missing_region_hours(
+            [self.region.pk], self.START, self.START + timedelta(days=1), skipped=skipped,
+        ) == {}
+        assert skipped == {self.region.pk: expected_skipped}
+
+    def test_command_reports_skipped_hours(self):
+        self._row(self.a, 0); self._score(self.a, 0, 0)
+        self._row(self.a, 1)
+        out = StringIO()
+        with patch('django.utils.timezone.now', return_value=_pacific(2026, 11, 4, 12)):
+            call_command(
+                'repair_summaries', '2026-03-02', '2026-03-03',
+                '--region', str(self.region.pk), '--region-hours', '--dry-run', stdout=out,
+            )
+        output = out.getvalue()
+        assert 'region hour scan: week 1/1 (1 missing)' in output
+        assert 'region hour: 1 missing hour in 1 region' in output
+        assert 'region hour skipped: 1 weighted-0 hour in 1 region' in output
 
 
 class FindMisalignedTests(TestCase):
