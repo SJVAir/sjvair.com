@@ -155,7 +155,16 @@ class Command(BaseCommand):
         self.stdout.write(f'\nComputing hourly monitor summaries...')
         self.stdout.flush()
         for monitor in tqdm.tqdm(monitors, file=self.stdout, dynamic_ncols=True):
-            backfill_monitor_hours(monitor, start, end, monitor_summary_entry_models(monitor))
+            models = monitor_summary_entry_models(monitor)
+            # One Pacific month at a time: the whole range at once held every
+            # entry row in memory (1.8 GB for five years of one station).
+            for window_start in iter_period_starts('month', start, end):
+                backfill_monitor_hours(
+                    monitor,
+                    max(window_start, start),
+                    min(period_end('month', window_start), end),
+                    models,
+                )
 
     def _backfill_region_summaries(self, regions, hours):
         region_monitor_grades = {}
