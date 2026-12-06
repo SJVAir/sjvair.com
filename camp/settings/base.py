@@ -69,6 +69,12 @@ MONITOR_ACTIVE_WINDOW_DAYS = int(env('MONITOR_ACTIVE_WINDOW_DAYS', '90'))
 # The explorers' data APIs under /api/ aren't gated.
 BETA_TOOLS_GATE = bool(int(env('BETA_TOOLS_GATE', 1)))
 
+# Explorer pages (/tools/) that waited longer than this in the router's queue
+# get a quick 503 instead of a render (camp.utils.loadshed); arrivals from our
+# own pages (a Referer on DOMAIN) get the longer limit. 0 turns a limit off.
+EXPLORER_SHED_QUEUE_SECONDS = float(env('EXPLORER_SHED_QUEUE_SECONDS', 2))
+EXPLORER_SHED_QUEUE_SECONDS_INTERNAL = float(env('EXPLORER_SHED_QUEUE_SECONDS_INTERNAL', 15))
+
 MONITOR_HEALTHY_WINDOW_HOURS = int(env('MONITOR_HEALTHY_WINDOW_HOURS', '24'))
 
 MONITOR_HEALTHY_THRESHOLD = float(env('MONITOR_HEALTHY_THRESHOLD', '0.9'))
@@ -191,6 +197,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'camp.utils.middleware.ExplorerLoadShedMiddleware',
     'camp.api.middleware.CoordinateQueryGuardMiddleware',
     'django.middleware.gzip.GZipMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
