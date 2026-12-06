@@ -8,6 +8,7 @@ so the CLEANED results match what production produced.
 
 Disabled unless ``settings.BAM_MIRROR_ENABLED`` is true.
 '''
+import json
 from decimal import Decimal
 from urllib.parse import urlparse
 
@@ -61,7 +62,7 @@ def sync_monitor(data):
     '''
     fields = {
         'name': data['name'],
-        'position': GEOSGeometry(str(data['position'])) if data.get('position') else None,
+        'position': GEOSGeometry(json.dumps(data['position'])) if data.get('position') else None,
         'location': data.get('location') or BAM1022.LOCATION.outside,
         'is_sjvair': data.get('is_sjvair', True),
     }
