@@ -1,3 +1,5 @@
+import json
+
 from django.contrib.gis.geos import GEOSGeometry, MultiPolygon as GEOSMultiPolygon, Polygon as GEOSPolygon
 from shapely.geometry import Polygon, MultiPolygon
 
@@ -27,7 +29,7 @@ def to_multipolygon(geom, srid=4326):
     - GeoJSON-like dicts
     """
     if isinstance(geom, dict):
-        geom = GEOSGeometry(str(geom), srid=srid)  # accepts GeoJSON-style dicts
+        geom = GEOSGeometry(json.dumps(geom), srid=srid)
     elif isinstance(geom, (Polygon, MultiPolygon)):
         geom = GEOSGeometry(geom.wkt, srid=srid)
     elif not isinstance(geom, GEOSGeometry):

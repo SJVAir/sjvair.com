@@ -3,6 +3,7 @@ import functools
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.http import HttpResponse
 from django.urls import include, path, re_path
 
 from redis.asyncio import Redis as RedisClient
@@ -31,7 +32,13 @@ from camp.utils import views
 admin.site.site_title = "SJVAir Admin"
 admin.site.site_header = "SJVAir Admin"
 
+# Keeps honest crawlers off the explorers' filtered pages (see camp.utils.loadshed).
+ROBOTS_TXT = '''User-agent: *
+Disallow: /tools/*?
+'''
+
 urlpatterns = [
+    path('robots.txt', lambda request: HttpResponse(ROBOTS_TXT, content_type='text/plain'), name='robots-txt'),
     path('api/', include('camp.api.urls', namespace='api')),
     path('account/', include(('camp.apps.accounts.urls', 'account'), namespace='account')),
     path('contact/', include(('camp.apps.contact.urls', 'contact'), namespace='contact')),
