@@ -2,6 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+from django.db import models
 from django.test import TestCase
 from django.utils import timezone
 
@@ -763,3 +764,106 @@ class BaseProcessorRunIdempotencyTests(TestCase):
             monitor=self.monitor, timestamp=self.raw.timestamp,
             sensor='a', stage=entry_models.PM25.Stage.CORRECTED,
         ).count() == 1
+
+
+class PM25LCSDeadChannelTests(TestCase):
+    '''
+    A dead channel reads near zero, jittering just enough (0.1-2.1) that
+    the repeat test doesn't catch it, while the other channel reads real
+    PM. Values are from PurpleAir 62137, 2026-12-07 02:30-02:50 Pacific.
+    '''
+    fixtures = ['purple-air.yaml']
+
+    DEAD_A = [1.4, 0.0, 0.5, 1.2, 0.0, 0.3, 0.5, 0.1, 0.1, 0.0, 0.2]
+    LIVE_B = [36.0, 39.5, 40.8, 38.6, 37.3, 42.1, 49.6, 34.8, 39.5, 46.5, 50.1]
+
+    def setUp(self):
+        self.monitor = PurpleAir.objects.get(sensor_id=8892)
+        self.start = timezone.now() - timedelta(minutes=30)
+
+    def create_pairs(self, a_values, b_values):
+        pairs = []
+        for i, (a, b) in enumerate(zip(a_values, b_values)):
+            ts = self.start + timedelta(minutes=2 * i)
+            pair = []
+            for sensor, value in [('a', a), ('b', b)]:
+                entry = entry_models.PM25.objects.create(
+                    monitor=self.monitor,
+                    timestamp=ts,
+                    sensor=sensor,
+                    value=Decimal(str(value)),
+                    position=self.monitor.position,
+                    location=self.monitor.location,
+                    stage=entry_models.PM25.Stage.RAW,
+                )
+                entry.refresh_from_db()
+                pair.append(entry)
+            pairs.append(pair)
+        return pairs
+
+    def correct(self, entry):
+        return processors.PM25_LCS_Correction(entry).run()
+
+    def test_uses_live_channel_when_other_reads_near_zero(self):
+        pairs = self.create_pairs(self.DEAD_A, self.LIVE_B)
+        a, b = pairs[6]
+
+        corrected = self.correct(a)
+
+        assert corrected is not None
+        assert corrected.value == b.value
+
+    def test_uses_live_channel_on_the_latest_reading(self):
+        # At ingest there are no later readings yet.
+        pairs = self.create_pairs(self.DEAD_A, self.LIVE_B)
+        a, b = pairs[-1]
+
+        corrected = self.correct(a)
+
+        assert corrected is not None
+        assert corrected.value == b.value
+
+    def test_dead_channel_b_falls_back_to_a(self):
+        pairs = self.create_pairs(self.LIVE_B, self.DEAD_A)
+        a, b = pairs[6]
+
+        corrected = self.correct(a)
+
+        assert corrected is not None
+        assert corrected.value == a.value
+
+    def test_brief_divergence_still_takes_the_lower_channel(self):
+        # Both channels agree, then diverge for one reading: not a dead channel.
+        a_values = [38.0, 40.1, 39.2, 41.0, 39.8, 0.4]
+        b_values = [37.5, 40.6, 38.8, 40.2, 40.3, 42.0]
+        pairs = self.create_pairs(a_values, b_values)
+        a, b = pairs[-1]
+
+        corrected = self.correct(a)
+
+        assert corrected.value == a.value
+
+    def test_low_readings_on_the_other_channel_take_the_lower_channel(self):
+        # B reads only a few ug/m3 more than a near-zero A: plausible clean
+        # air with a noisy channel, so the lower reading still wins.
+        a_values = [0.4, 0.0, 0.8, 0.2, 0.0, 0.5, 0.3]
+        b_values = [4.1, 5.0, 3.8, 4.6, 5.2, 4.4, 4.9]
+        pairs = self.create_pairs(a_values, b_values)
+        a, b = pairs[-1]
+
+        corrected = self.correct(a)
+
+        assert corrected.value == a.value
+
+    def test_old_readings_do_not_count_toward_a_dead_channel(self):
+        # The near-zero stretch is from long ago; only the current reading
+        # diverges in the recent window.
+        pairs = self.create_pairs(self.DEAD_A[:5], self.LIVE_B[:5])
+        entry_models.PM25.objects.filter(monitor=self.monitor).update(
+            timestamp=models.F('timestamp') - timedelta(hours=3)
+        )
+        a, b = self.create_pairs([0.2], [45.0])[0]
+
+        corrected = self.correct(a)
+
+        assert corrected.value == a.value
