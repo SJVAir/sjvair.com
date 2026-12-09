@@ -1,9 +1,13 @@
 from django.conf import settings
-from django.http import Http404
+from urllib.parse import urlencode
+
+from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 
 from camp.utils import loadshed
-from camp.utils.beta import beta_tools_enabled, is_beta_path
+from camp.utils.beta import (
+    TOOLS_LANDING_PATH, beta_tools_enabled, explorer_login_required, is_beta_path, is_login_path,
+)
 
 
 class ExplorerLoadShedMiddleware:
@@ -44,4 +48,29 @@ class BetaToolsMiddleware:
     def __call__(self, request):
         if is_beta_path(request.path) and not beta_tools_enabled(request):
             raise Http404()
+        return self.get_response(request)
+
+
+class ExplorerLoginMiddleware:
+    """
+    Pages under /tools/ (all but the landing page itself, see utils.beta) send
+    a signed-out visitor to the /tools/ landing page, with `next` holding the
+    page they asked for so sign-up and login bring them back to it. An htmx
+    request (the explorers boost their links and swap #explorer-body) gets an
+    HX-Redirect instead, so the browser navigates rather than swapping the
+    landing page into the explorer.
+    """
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if is_login_path(request.path) and explorer_login_required(request):
+            url = f'{TOOLS_LANDING_PATH}?{urlencode({"next": request.get_full_path()}, safe="/")}'
+            if request.headers.get('HX-Request') == 'true':
+                response = HttpResponse(status=200)
+                response['HX-Redirect'] = url
+            else:
+                response = HttpResponseRedirect(url)
+            response['Cache-Control'] = 'no-store'
+            return response
         return self.get_response(request)

@@ -7,6 +7,10 @@ FIXTURE_DIRS = [BASE_DIR.child('fixtures')]
 # turns the gate on to test it.
 BETA_TOOLS_GATE = False
 
+# Likewise the explorers' login requirement; camp/utils/tests/test_explorer_login.py
+# turns it on to test it.
+EXPLORER_LOGIN_REQUIRED = False
+
 MEDIA_ROOT = tempfile.mkdtemp(prefix='sjvair-test-media-')
 
 # The webhook tests sign requests with this; an empty token rejects every

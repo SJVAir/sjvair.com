@@ -1,0 +1,192 @@
+// The public /tools/ landing page: a photo hero, one section per explorer with
+// its screenshot in a laptop frame (pre-composited images), and a closing sign-up band.
+// The site has no dark theme, so there is one palette.
+$tools-ink: #12263a
+$tools-pesticides: #6f42c1
+$tools-emissions: #b25b12
+
+body.data-tools
+  .tools-hero
+    // Photo: assets/img/tools/hero.jpg (fieldworkers in fog, the main worker on the right).
+    // A navy wash fades from the left, where the headline sits, to clear over the worker.
+    // The last layer is the fallback gradient if the file is missing.
+    background-color: #12263a
+    background-image: linear-gradient(95deg, rgba(10, 28, 46, 0.88) 0%, rgba(10, 28, 46, 0.78) 38%, rgba(10, 28, 46, 0.25) 68%, rgba(10, 28, 46, 0.05) 100%), url('/static/img/tools/hero.jpg'), linear-gradient(135deg, #1f6fae 0%, #12263a 70%)
+    // Photo layer enlarged so the worker sits right of the text column.
+    background-size: cover, 120% auto, cover
+    background-position: 0 0, 40% 55%, 0 0
+    background-repeat: no-repeat
+    color: #fff
+    padding: 6rem 1.5rem 5.5rem
+    @include mobile
+      padding: 3.5rem 1rem 3rem
+      // Phone: the photo crops to the worker; a heavier, even wash keeps the text readable.
+      background-image: linear-gradient(180deg, rgba(10, 28, 46, 0.86) 0%, rgba(10, 28, 46, 0.72) 100%), url('/static/img/tools/hero.jpg'), linear-gradient(135deg, #1f6fae 0%, #12263a 70%)
+      background-size: cover
+      background-position: 78% 50%
+
+  .tools-hero-body
+    max-width: 44rem
+    @include desktop
+      max-width: 34rem
+
+  .tools-title
+    font-size: clamp(2.2rem, 5.5vw, 3.9rem)
+    font-weight: 800
+    line-height: 1.08
+    letter-spacing: -0.02em
+    color: #fff
+    margin: 0 0 1.25rem
+
+  .tools-lede
+    font-size: 1.3rem
+    line-height: 1.5
+    max-width: 30rem
+    color: rgba(255, 255, 255, 0.95)
+    margin-bottom: 2rem
+    @include mobile
+      font-size: 1.1rem
+
+  .tools-actions .button
+    font-weight: 600
+    &.is-white
+      color: $tools-ink
+    &.is-white:hover
+      background: #e8f1fa
+    @include mobile
+      width: 100%
+
+  .tools-note
+    margin-top: 0.25rem
+    font-size: 0.95rem
+    color: rgba(255, 255, 255, 0.85)
+
+  .tools-feature
+    padding: 5rem 1.5rem
+    background: #fff
+    --accent: #{$tools-pesticides}
+    &.is-emissions
+      --accent: #{$tools-emissions}
+      background: #f4f1ec
+    @include mobile
+      padding: 3rem 1rem
+
+  .tools-feature-grid
+    display: grid
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr)
+    gap: 3.5rem
+    align-items: center
+    .is-reversed &
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr)
+      .tools-feature-copy
+        order: 2
+      .tools-feature-media
+        order: 1
+    @include touch
+      grid-template-columns: minmax(0, 1fr)
+      gap: 2rem
+      .is-reversed &
+        grid-template-columns: minmax(0, 1fr)
+        .tools-feature-copy
+          order: 1
+        .tools-feature-media
+          order: 2
+
+  .tools-feature-title
+    font-size: clamp(1.8rem, 3.5vw, 2.5rem)
+    font-weight: 800
+    line-height: 1.1
+    letter-spacing: -0.01em
+    color: $tools-ink
+    margin-bottom: 1rem
+    padding-left: 1rem
+    border-left: 0.35rem solid var(--accent)
+
+  .tools-feature-lede
+    font-size: 1.1rem
+    line-height: 1.6
+    color: #3a4651
+    margin-bottom: 1.5rem
+
+  .tools-points
+    list-style: none
+    margin: 0 0 2rem
+    padding: 0
+    li
+      position: relative
+      padding-left: 1.75rem
+      margin-bottom: 0.7rem
+      font-weight: 500
+      color: $tools-ink
+      &::before
+        content: ''
+        position: absolute
+        left: 0
+        top: 0.4em
+        width: 0.9rem
+        height: 0.9rem
+        border-radius: 50%
+        background: var(--accent)
+        box-shadow: 0 0 0 3px #fff, 0 0 0 4px var(--accent)
+
+  .tools-feature.is-emissions .tools-points li::before
+    box-shadow: 0 0 0 3px #f4f1ec, 0 0 0 4px var(--accent)
+
+  .tools-feature .button.is-primary
+    background: var(--accent)
+    &:hover
+      filter: brightness(0.92)
+    &:focus-visible
+      outline: 3px solid $tools-ink
+      outline-offset: 2px
+
+  // The explorer screenshots are pre-composited into a laptop frame (WebP with alpha, shadow
+  // included), so they are plain images that sit on either section background.
+  .tools-feature-media img
+    display: block
+    width: 100%
+    max-width: 100%
+    height: auto
+
+  .tools-cta
+    // Photo: assets/img/tools/cta.jpg; the gradient is the fallback.
+    background-color: #12263a
+    background-image: linear-gradient(rgba(10, 28, 46, 0.62), rgba(10, 28, 46, 0.62)), url('/static/img/tools/cta.jpg'), linear-gradient(135deg, #1f6fae 0%, #12263a 100%)
+    background-size: cover
+    background-position: center 30%
+    color: #fff
+    text-align: center
+    padding: 5rem 1.5rem
+    @include mobile
+      padding: 3rem 1rem
+
+  .tools-cta-title
+    text-shadow: 0 1px 12px rgba(10, 28, 46, 0.5)
+    font-size: clamp(1.7rem, 4vw, 2.6rem)
+    font-weight: 800
+    color: #fff
+    margin-bottom: 0.75rem
+
+  .tools-cta-lede
+    font-size: 1.15rem
+    margin-bottom: 2rem
+    color: rgba(255, 255, 255, 0.92)
+
+  .tools-cta .button
+    font-weight: 600
+    &.is-white
+      color: $tools-ink
+    @include mobile
+      width: 100%
+
+  .tools-hero .button.is-inverted.is-outlined, .tools-cta .button.is-inverted.is-outlined
+    background: transparent
+    border: 2px solid #fff
+    color: #fff
+    &:hover
+      background: rgba(255, 255, 255, 0.16)
+
+  .button.is-inverted.is-outlined:focus-visible,
+  .button.is-white:focus-visible
+    outline: 3px solid #ffd54a
+    outline-offset: 2px

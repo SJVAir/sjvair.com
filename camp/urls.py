@@ -50,6 +50,7 @@ urlpatterns = [
     path('account/', include(('camp.apps.accounts.urls', 'account'), namespace='account')),
     path('contact/', include(('camp.apps.contact.urls', 'contact'), namespace='contact')),
     path('support/', include(('camp.apps.helpdesk.urls', 'helpdesk'), namespace='helpdesk')),
+    path('tools/', views.DataTools.as_view(), name='tools'),
     path('tools/pesticides/', include(('camp.apps.pesticides.urls', 'pesticides'), namespace='pesticides')),
     path('tools/emissions/', include(('camp.apps.emissions.urls', 'emissions'), namespace='emissions')),
     path('app/', views.GetTheApp.as_view(), name='app'),

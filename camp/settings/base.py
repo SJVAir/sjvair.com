@@ -69,6 +69,14 @@ MONITOR_ACTIVE_WINDOW_DAYS = int(env('MONITOR_ACTIVE_WINDOW_DAYS', '90'))
 # The explorers' data APIs under /api/ aren't gated.
 BETA_TOOLS_GATE = bool(int(env('BETA_TOOLS_GATE', 1)))
 
+# Everything under /tools/ (the pesticides and emissions explorers, the beta
+# tools) needs a signed-in user; signed-out visitors are sent to the /tools/
+# landing page, which previews the explorers and points to sign-up and login.
+# A crawler spread over thousands of addresses was rendering every filter
+# combination. Set EXPLORER_LOGIN_REQUIRED=0 to open them again without a
+# deploy. The explorers' data APIs under /api/ aren't gated.
+EXPLORER_LOGIN_REQUIRED = bool(int(env('EXPLORER_LOGIN_REQUIRED', 1)))
+
 # Explorer pages (/tools/) that waited longer than this in the router's queue
 # get a quick 503 instead of a render (camp.utils.loadshed); arrivals from our
 # own pages (a Referer on DOMAIN) get the longer limit. 0 turns a limit off.
@@ -208,6 +216,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'camp.utils.middleware.BetaToolsMiddleware',
+    'camp.utils.middleware.ExplorerLoginMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'camp.api.middleware.MonitorAccessMiddleware',
