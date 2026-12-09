@@ -46,7 +46,7 @@
                             <button type="submit" class="button is-success">Create an account</button>
                         </div>
                         <div class="column is-two-thirds has-text-centered has-text-right-tablet">
-                            <a href="{% url 'account:login' %}" class="button is-text is-small">Log in to an existing account.</a>
+                            <a href="{% url 'account:login' %}{% if next %}?next={{ next|urlencode }}{% endif %}" class="button is-text is-small">Log in to an existing account.</a>
                         </div>
                     </div>
                 </form>

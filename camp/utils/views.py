@@ -387,3 +387,23 @@ class FlushQueue(generic.View):
         queue.flush()
         messages.success(request, f'The {key} task queue has been flushed.')
         return redirect('admin:index')
+
+
+class DataTools(vanilla.TemplateView):
+    """
+    /tools/: previews of the data explorers. Signed-out visitors land here from
+    any other /tools/ page (ExplorerLoginMiddleware), with `next` naming the
+    page they asked for; sign-up and login carry it so they come back to it.
+    """
+    template_name = 'pages/tools.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        next_url = self.request.GET.get('next', '')
+        # Only a page under /tools/ on this site: anything else falls back to
+        # the explorer the visitor picks.
+        if not (next_url.startswith('/tools/') and url_has_allowed_host_and_scheme(
+                next_url, allowed_hosts={self.request.get_host()}, require_https=self.request.is_secure())):
+            next_url = ''
+        context['next_url'] = next_url
+        return context

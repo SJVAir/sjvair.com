@@ -1,0 +1,100 @@
+{% extends 'page.html' %}
+{% load static %}
+
+{% block title %}Data Tools | {{ block.super }}{% endblock %}
+
+{% block body-class %}data-tools{% endblock %}
+
+{% block main %}
+{% url 'account:signup' as signup_url %}
+{% url 'account:login' as login_url %}
+
+<section class="tools-hero">
+    <div class="container">
+        <div class="tools-hero-body">
+            <h1 class="tools-title">See what's in the valley's air and fields.</h1>
+            <p class="tools-lede">
+                Two free data tools for the eight San Joaquin Valley counties: pesticides applied to crops, and
+                air pollution reported by permitted facilities.
+            </p>
+            {% if not user.is_authenticated %}
+            {# hx-boost off: the account pages aren't explorer pages. #}
+            <div class="buttons tools-actions" hx-boost="false">
+                <a class="button is-large is-white" href="{{ signup_url }}?next={{ next_url|default:'/tools/'|urlencode }}">Create a free account</a>
+                <a class="button is-large is-outlined is-inverted" href="{{ login_url }}?next={{ next_url|default:'/tools/'|urlencode }}">Log in</a>
+            </div>
+            <p class="tools-note">An account is free and takes a minute.</p>
+            {% else %}
+            <div class="buttons tools-actions">
+                <a class="button is-large is-white" href="{% url 'pesticides:home' %}">Open the Pesticides Explorer</a>
+                <a class="button is-large is-outlined is-inverted" href="{% url 'emissions:home' %}">Open the Emissions Explorer</a>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</section>
+
+<section class="tools-feature is-pesticides" aria-labelledby="tools-pesticides">
+    <div class="container">
+        <div class="tools-feature-grid">
+            <div class="tools-feature-copy">
+                <h2 class="tools-feature-title" id="tools-pesticides">Pesticides Explorer</h2>
+                <p class="tools-feature-lede">
+                    Find out which pesticides are applied near you. Confirmed applications come from the California
+                    Department of Pesticide Regulation's Pesticide Use Reporting program; planned ones come from
+                    SprayDays notices of intent.
+                </p>
+                <ul class="tools-points">
+                    <li>Search by product, chemical, crop, or place</li>
+                    <li>Map pounds applied by section and township, for any year</li>
+                    <li>Check records of past use, then notices of planned applications</li>
+                </ul>
+                {% if user.is_authenticated %}
+                <a class="button is-medium is-primary" href="{% url 'pesticides:home' %}">Open the Pesticides Explorer</a>
+                {% endif %}
+            </div>
+            <div class="tools-feature-media">
+                <img src="{% static 'img/tools/pesticides-explorer.webp' %}" width="1585" height="801" alt="The Pesticides Explorer: a map of the valley shaded by pounds of pesticide applied" loading="lazy" />
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="tools-feature is-emissions is-reversed" aria-labelledby="tools-emissions">
+    <div class="container">
+        <div class="tools-feature-grid">
+            <div class="tools-feature-copy">
+                <h2 class="tools-feature-title" id="tools-emissions">Facility Emissions Explorer</h2>
+                <p class="tools-feature-lede">
+                    See the air pollution reported by permitted facilities across the valley, with CARB's dairy and
+                    oil and gas tracking alongside it. Emissions come from CARB's facility inventory (CEIDARS).
+                </p>
+                <ul class="tools-points">
+                    <li>Look up any facility and the pollutants it reports</li>
+                    <li>Compare facilities, counties, and cities on one map</li>
+                    <li>Follow dairies, oil and gas wells, and methane</li>
+                </ul>
+                {% if user.is_authenticated %}
+                <a class="button is-medium is-primary" href="{% url 'emissions:home' %}">Open the Emissions Explorer</a>
+                {% endif %}
+            </div>
+            <div class="tools-feature-media">
+                <img src="{% static 'img/tools/emissions-explorer.webp' %}" width="1585" height="801" alt="The Facility Emissions Explorer: a map of permitted facilities across the valley" loading="lazy" />
+            </div>
+        </div>
+    </div>
+</section>
+
+{% if not user.is_authenticated %}
+<section class="tools-cta" aria-labelledby="tools-cta-title">
+    <div class="container">
+        <h2 class="tools-cta-title" id="tools-cta-title">Both explorers are free with an account.</h2>
+        <p class="tools-cta-lede">Create one to start exploring, or log in if you already have one.</p>
+        <div class="buttons is-centered" hx-boost="false">
+            <a class="button is-large is-white" href="{{ signup_url }}?next={{ next_url|default:'/tools/'|urlencode }}">Create a free account</a>
+            <a class="button is-large is-outlined is-inverted" href="{{ login_url }}?next={{ next_url|default:'/tools/'|urlencode }}">Log in</a>
+        </div>
+    </div>
+</section>
+{% endif %}
+{% endblock %}

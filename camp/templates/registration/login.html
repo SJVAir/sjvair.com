@@ -32,7 +32,7 @@
                                         <a href="{% url 'account:password-reset' %}" class="button is-text is-small">Forgot your password?</a>
                                     </li>
                                     <li>
-                                        <a href="{% url 'account:signup' %}" class="button is-text is-small">Sign up for an account.</a>
+                                        <a href="{% url 'account:signup' %}{% if next %}?next={{ next|urlencode }}{% endif %}" class="button is-text is-small">Sign up for an account.</a>
                                     </li>
                                 </ul>
                             </div>
