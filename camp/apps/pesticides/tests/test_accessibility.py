@@ -69,7 +69,7 @@ class ExplorerMarkupTests(RollupTestMixin, TestCase):
     def test_notice_mode_is_a_labeled_group(self):
         html = self.client.get(reverse('pesticides:notice-list')).content.decode()
         assert '<fieldset class="field notice-mode">' in html
-        assert '<legend class="label">Notices</legend>' in html
+        assert '<legend class="label">SprayDays</legend>' in html
 
     def test_sorted_header_says_so(self):
         html = self.client.get(reverse('pesticides:product-list'), {'sort': '-lbs'}).content.decode()

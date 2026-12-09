@@ -2375,7 +2375,7 @@ class NoticeDetail(vanilla.DetailView):
 AREA_TABS = (
     ('overview', 'Overview', 'fa-map', 'is-map'),
     ('records', 'Records', 'fa-table-list', 'is-records'),
-    ('notices', 'Notices', 'fa-calendar-clock', 'is-notices'),
+    ('notices', 'SprayDays', 'fa-calendar-clock', 'is-notices'),
     ('schools', 'Schools', 'fa-school', 'is-commodities'),
 )
 # A pesticides tab and the emissions tab for the same thing; any other opens its Overview.
@@ -2721,7 +2721,7 @@ class AreaNoticesMixin(AreaNarrowedListMixin):
         context.update(
             section=None,
             area=self.area,
-            tab_label='Notices',
+            tab_label='SprayDays',
             # The page is the place: no Search by location (NoticeList's).
             find_field=False,
             # What the list below it adds up to: its mode, month and filters.

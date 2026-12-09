@@ -130,3 +130,28 @@ class KernCalloutTests(WellsTestCase):
         EmissionsRecord.objects.create(facility=rig, year=2024, rog='0.2')
         callout = wells.kern_callout(2024)
         assert abs(callout['rog_share'] - 0.5) < 1e-9 and callout['benzene_share'] is None
+
+
+class SearchTests(WellsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.hopkins = make_well('0403066559', IN_KERN, self.kern)
+        Well.objects.filter(pk=self.hopkins.pk).update(lease_name='Hopkins', well_number='OS-1')
+
+    def search(self, q):
+        return set(wells.filter_wells(Well.objects.all(), q=q))
+
+    def test_lease_name_still_matches(self):
+        assert self.search('hopk') == {self.hopkins}
+
+    def test_api_number_matches_with_calgem_dashes(self):
+        assert self.search('04-030-66559') == {self.hopkins}
+
+    def test_api_number_matches_with_the_14_digit_suffix(self):
+        assert self.search('04030665590000') == {self.hopkins}
+
+    def test_label_as_shown_matches(self):
+        assert self.search('Hopkins OS-1') == {self.hopkins}
+
+    def test_well_number_alone_matches(self):
+        assert self.search('os-1') == {self.hopkins}

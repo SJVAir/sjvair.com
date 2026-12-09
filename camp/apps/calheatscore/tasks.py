@@ -8,6 +8,11 @@ from camp.apps.regions.models import Region
 from .client import calheatscore_client
 from .models import CalHeatScore
 
+
+# Heroku can kill a worker mid-task (deploys, daily restarts). A lock without
+# a TTL would then be stranded and every later run would silently skip, so
+# each TTL is longer than the slowest run and shorter than the schedule.
+
 DAY_FIELDS = [f'CHS_Day_{day}' for day in range(7)]
 
 
@@ -24,7 +29,7 @@ def get_sjv_zip_regions():
 # the source has always refreshed by the time this runs.
 @db_periodic_task(crontab(minute='0', hour='16'), priority=50)
 def import_calheatscore():
-    with get_queue('primary').lock_task('import-calheatscore'):
+    with get_queue('primary').lock_task('import-calheatscore', ttl=2 * 60 * 60):
         regions_by_zip = {region.external_id: region for region in get_sjv_zip_regions()}
         if not regions_by_zip:
             return

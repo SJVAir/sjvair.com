@@ -488,7 +488,7 @@ DJANGO_HUEY = {
                 'periodic': True,
                 'workers': int(env('HUEY_PRIMARY_WORKERS', env('HUEY_WORKERS', 4)))
             },
-            'huey_class': 'camp.utils.huey.PriorityRedisHuey',
+            'huey_class': 'huey.PriorityRedisHuey',
             'immediate': bool(int(env('HUEY_IMMEDIATE', DEBUG)))
         },
         'secondary': {
@@ -498,7 +498,7 @@ DJANGO_HUEY = {
                 'periodic': True,
                 'workers': int(env('HUEY_SECONDARY_WORKERS', env('HUEY_WORKERS', 4)))
             },
-            'huey_class': 'camp.utils.huey.PriorityRedisHuey',
+            'huey_class': 'huey.PriorityRedisHuey',
             'immediate': bool(int(env('HUEY_IMMEDIATE', DEBUG)))
         },
         'summaries': {
@@ -508,7 +508,7 @@ DJANGO_HUEY = {
                 'periodic': True,
                 'workers': int(env('HUEY_SUMMARIES_WORKERS', env('HUEY_WORKERS', 2)))
             },
-            'huey_class': 'camp.utils.huey.PriorityRedisHuey',
+            'huey_class': 'huey.PriorityRedisHuey',
             'immediate': bool(int(env('HUEY_IMMEDIATE', DEBUG)))
         },
     }
@@ -664,6 +664,11 @@ EARTHDATA_TOKEN_NOT_SET = dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc)
 
 CONSTANCE_CONFIG = {
     'EARTHDATA_TOKEN': ('', 'NASA Earthdata Login bearer token for TEMPO ingestion.', str),
+    'SPRAYDAYS_LAST_FETCH_AT': (
+        EARTHDATA_TOKEN_NOT_SET,
+        'When fetch_pesticide_notices last finished without error (set by the task; read by the data-feeds health check).',
+        dt.datetime,
+    ),
     'EARTHDATA_TOKEN_EXPIRES_AT': (
         EARTHDATA_TOKEN_NOT_SET,
         'When the current EARTHDATA_TOKEN expires (set by renew_earthdata_token; informational only).',

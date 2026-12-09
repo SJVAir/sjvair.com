@@ -12,7 +12,7 @@ as they change.
     {% if concern %}<input type="hidden" name="narrow" value="{{ concern }}">{% endif %}
     {% if buffer %}<input type="hidden" name="buffer" value="{{ buffer }}">{% endif %}
     <fieldset class="field notice-mode">
-        <legend class="label">Notices</legend>
+        <legend class="label">SprayDays</legend>
         <div class="control">
             <div class="buttons has-addons are-small">
                 <label class="button{% if mode == 'active' %} is-selected is-primary{% endif %}"><input type="radio" name="past" value=""{% if mode == 'active' %} checked{% endif %} class="is-sr-only"> Scheduled</label>
