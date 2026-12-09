@@ -24,6 +24,16 @@ SPIKE_MULTIPLIERS = {
 # Upper bound for the top level, which has none on the scale.
 TOP_BOUND = Decimal('10000.0')
 
+# Dead channel: across its latest DEAD_WINDOW readings (this one and the
+# ones before it, all within DEAD_WINDOW_SPAN), a channel never reads more
+# than 1/DEAD_RATIO of the other's lowest reading, which never drops below
+# DEAD_OTHER_MIN. A dead laser jitters near zero, so the repeat test can
+# miss it, and min(a, b) would then publish the dead channel.
+DEAD_WINDOW = 6
+DEAD_WINDOW_SPAN = timedelta(minutes=30)
+DEAD_RATIO = 10
+DEAD_OTHER_MIN = Decimal('10.0')
+
 
 @cache
 def cleaning_thresholds():
@@ -52,7 +62,7 @@ class PM25_LCS_Correction(BaseProcessor):
     '''
     label = "Two-sensor check and blend"
     description = (
-        "Compares a monitor's two PM2.5 sensors, drops bad or stuck readings, and averages them when they agree (or uses the lower one when they don't)."
+        "Compares a monitor's two PM2.5 sensors, drops bad, stuck or dead readings, and averages them when they agree (or uses the lower one when they don't)."
     )
 
     entry_model = PM25
@@ -137,15 +147,42 @@ class PM25_LCS_Correction(BaseProcessor):
             and other.value > 2
         )
 
+    def recent_values(self, entry) -> list:
+        '''
+        This reading and the ones before it on the same channel, newest
+        first, up to DEAD_WINDOW of them within DEAD_WINDOW_SPAN.
+        '''
+        earlier = list(entry
+            .get_previous_entries()
+            .filter(timestamp__gte=entry.timestamp - DEAD_WINDOW_SPAN)
+            .values_list('value', flat=True)[:DEAD_WINDOW - 1]
+        )
+        return [entry.value] + earlier
+
+    def is_dead(self, entry, other) -> bool:
+        '''
+        A channel is dead when, over a full recent window, it reads near
+        zero while the other channel steadily reads real PM.
+        '''
+        if other is None or self.out_of_bounds(other.value):
+            return False
+        mine = self.recent_values(entry)
+        theirs = self.recent_values(other)
+        if len(mine) < DEAD_WINDOW or len(theirs) < DEAD_WINDOW:
+            return False
+        floor = min(theirs)
+        return floor >= DEAD_OTHER_MIN and max(mine) * DEAD_RATIO <= floor
+
     def is_healthy(self, entry, other) -> bool:
         '''
         A channel is healthy if it has a reading, that reading is in
-        bounds, and it isn't flatlined.
+        bounds, and it isn't flatlined or dead.
         '''
         return (
             entry is not None
             and not self.out_of_bounds(entry.value)
             and not self.is_flatlined(entry, other)
+            and not self.is_dead(entry, other)
         )
 
     def process(self):
