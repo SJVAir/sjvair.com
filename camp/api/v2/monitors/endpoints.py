@@ -19,6 +19,7 @@ from django.utils.functional import cached_property
 from django.views.decorators.csrf import csrf_exempt
 
 from camp.apps.alerts.evaluator import AlertEvaluator
+from camp.apps.calibrations.signals import defaults_version
 from camp.apps.calibrations.utils import resolve_default_calibration
 from camp.apps.entries.guidelines import school_guidelines_json
 from camp.apps.entries.models import BaseEntry, PM25
@@ -138,8 +139,8 @@ class MonitorList(CachedEndpointMixin, MonitorMixin, generics.ListEndpoint):
         return queryset
 
 
-class MonitorMetaEndpoint(Endpoint):
-    """Metadata describing all monitor types and entry types supported by the API."""
+class MonitorMetaPayload(Endpoint):
+    """Builds the monitors/meta/ payload; MonitorMetaEndpoint caches it."""
 
     def get_default_pollutant(self):
         display = settings.DEFAULT_POLLUTANT
@@ -275,6 +276,41 @@ class MonitorMetaEndpoint(Endpoint):
             'stages': self.get_stages(),
             'processors': self.get_processors(),
         }}
+
+
+class MonitorMetaEndpoint(CachedEndpointMixin, MonitorMetaPayload):
+    """
+    Metadata describing all monitor types and entry types supported by the API.
+
+    Every widget page load reads this, so it is cached on the server for a day
+    and in browsers for an hour. The server entry is per host (the school
+    guidelines URL is absolute), per deploy (COMMIT_HASH), per DEFAULT_POLLUTANT
+    and per DefaultCalibration version, so a save or delete of a row retires
+    it at once. The query string is ignored: the endpoint takes no parameters.
+    """
+
+    cache_timeout = 86400
+    cache_key_version = 1
+    cache_encoded = True
+    cache_refresh = False
+
+    def get_cache_key_params(self):
+        return {
+            'host': self.request.get_host(),
+            'defaults': defaults_version(),
+            'release': settings.COMMIT_HASH or '',
+            'pollutant': settings.DEFAULT_POLLUTANT,
+        }
+
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        if response.status_code == 200:
+            # Browsers and shared caches keep it an hour, so a DefaultCalibration
+            # edit can show there up to an hour late (the server entry clears on
+            # save). Accepted 2026-12-08: thousands of widget clients load this
+            # on every page view, and the edits are rare.
+            response['Cache-Control'] = 'public, max-age=3600'
+        return response
 
 
 class MonitorDetail(CachedEndpointMixin, MonitorMixin, generics.DetailEndpoint):
