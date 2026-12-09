@@ -64,8 +64,7 @@ class AnnouncementBannerTests(TestCase):
     def test_homepage_shows_data_tools_banner(self):
         html = self.client.get('/').content.decode()
         assert 'aria-label="Announcement"' in html
-        assert 'href="/tools/pesticides/"' in html
-        assert 'href="/tools/emissions/"' in html
+        assert '<a href="/tools/">Learn more</a>' in html
         assert 'sjvair-announcement-data-tools-2026-12' in html
 
     def test_other_pages_have_no_banner(self):
