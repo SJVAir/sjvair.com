@@ -13,12 +13,14 @@ from django.conf import settings
 from django.contrib.gis.db.models.functions import Distance
 from django.db.models import Exists, OuterRef, Q
 from django.http import Http404, HttpResponse, StreamingHttpResponse
-from django.utils import timezone
+from django.utils import timezone, translation
 from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.views.decorators.csrf import csrf_exempt
 
 from camp.apps.alerts.evaluator import AlertEvaluator
+from camp.apps.calibrations.signals import defaults_version
+from camp.apps.calibrations.utils import resolve_default_calibration
 from camp.apps.entries.guidelines import school_guidelines_json
 from camp.apps.entries.models import BaseEntry, PM25
 from camp.apps.entries.stages import STAGE_DESCRIPTIONS, Stage
@@ -137,8 +139,8 @@ class MonitorList(CachedEndpointMixin, MonitorMixin, generics.ListEndpoint):
         return queryset
 
 
-class MonitorMetaEndpoint(Endpoint):
-    """Metadata describing all monitor types and entry types supported by the API."""
+class MonitorMetaPayload(Endpoint):
+    """Builds the monitors/meta/ payload; MonitorMetaEndpoint caches it."""
 
     def get_default_pollutant(self):
         display = settings.DEFAULT_POLLUTANT
@@ -147,7 +149,7 @@ class MonitorMetaEndpoint(Endpoint):
             return display
         return 'pm25'
 
-    def get_monitors(self, published):
+    def get_monitors(self, published, stored):
         payload = {}
 
         monitor_subclasses = sorted(Monitor.get_enabled_subclasses(), key=lambda c: c.monitor_type)
@@ -167,7 +169,10 @@ class MonitorMetaEndpoint(Endpoint):
                     'published': (monitor_model.monitor_type, entry_model.entry_type) in published,
                     'allowed_stages': config.get('allowed_stages', []),
                     'default_stage': monitor_model.get_default_stage(entry_model),
-                    'default_calibration': monitor_model.get_default_calibration(entry_model),
+                    'default_calibration': resolve_default_calibration(
+                        monitor_model, entry_model,
+                        stored.get((monitor_model.monitor_type, entry_model.entry_type)),
+                    ),
                     'processors': {
                         stage: sorted([proc.name for proc in processors])
                         for stage, processors
@@ -254,16 +259,60 @@ class MonitorMetaEndpoint(Endpoint):
 
     def get(self, request, *args, **kwargs):
         from camp.apps.calibrations.models import DefaultCalibration
-        published = DefaultCalibration.objects.published_pairs()
+        # One read of the table: the published pairs and each pair's
+        # stored calibration (resolved per pair in get_monitors).
+        stored = {
+            (monitor_type, entry_type): calibration
+            for monitor_type, entry_type, calibration
+            in DefaultCalibration.objects.values_list('monitor_type', 'entry_type', 'calibration')
+        }
+        published = set(stored)
         return {'data': {
             'default_pollutant': self.get_default_pollutant(),
             'available_pollutants': DefaultCalibration.objects.available_pollutants(published),
             'monitor_groups': self.get_monitor_groups(),
-            'monitors': self.get_monitors(published),
+            'monitors': self.get_monitors(published, stored),
             'entries': self.get_entries(request),
             'stages': self.get_stages(),
             'processors': self.get_processors(),
         }}
+
+
+class MonitorMetaEndpoint(CachedEndpointMixin, MonitorMetaPayload):
+    """
+    Metadata describing all monitor types and entry types supported by the API.
+
+    Every widget page load reads this, so it is cached on the server for a day
+    and in browsers for an hour. The server entry is per host (the school
+    guidelines URL is absolute), per language, per deploy (COMMIT_HASH), per
+    DEFAULT_POLLUTANT and per DefaultCalibration version, so a committed save
+    or delete of a row retires it. The query string is ignored: the endpoint takes no parameters.
+    """
+
+    cache_timeout = 86400
+    cache_key_version = 1
+    cache_encoded = True
+    cache_refresh = False
+
+    def get_cache_key_params(self):
+        return {
+            'host': self.request.get_host(),
+            'defaults': defaults_version(),
+            'release': settings.COMMIT_HASH or '',
+            'pollutant': settings.DEFAULT_POLLUTANT,
+            # Labels and guidelines are lazy translations rendered per request.
+            'lang': translation.get_language(),
+        }
+
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        if response.status_code == 200:
+            # Browsers and shared caches keep it an hour, so a DefaultCalibration
+            # edit can show there up to an hour late (the server entry clears on
+            # save). Accepted 2026-12-08: thousands of widget clients load this
+            # on every page view, and the edits are rare.
+            response['Cache-Control'] = 'public, max-age=3600'
+        return response
 
 
 class MonitorDetail(CachedEndpointMixin, MonitorMixin, generics.DetailEndpoint):

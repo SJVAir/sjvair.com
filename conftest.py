@@ -16,6 +16,19 @@ def set_timezone_pacific():
     timezone.deactivate()
 
 
+@pytest.fixture(autouse=True)
+def fresh_monitor_meta():
+    """
+    Start each test with no cached monitors/meta/. Its key carries the
+    DefaultCalibration version, which a save or delete replaces, but a
+    TestCase rolls its rows back without a signal, and tests override
+    settings the key doesn't carry (MONITOR_ENABLED_TYPES).
+    """
+    from camp.apps.calibrations.signals import bump_defaults_version
+    bump_defaults_version()
+    yield
+
+
 @pytest.fixture(scope='session', autouse=True)
 def default_session_fixture(request):
     patches = [
