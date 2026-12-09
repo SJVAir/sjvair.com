@@ -10,8 +10,8 @@ import time
 from django.contrib.gis.geos import Polygon
 from django.contrib.gis.measure import D
 from django.core.cache import cache
-from django.db.models import Count, Exists, F, IntegerField, OuterRef, Q, Subquery, Sum
-from django.db.models.functions import ExtractYear
+from django.db.models import Count, Exists, F, IntegerField, OuterRef, Q, Subquery, Sum, Value
+from django.db.models.functions import Concat, ExtractYear
 
 from camp.apps.emissions import areas, stats
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport, ToxicEmission, Well
@@ -274,10 +274,27 @@ def table_filters(get):
     }
 
 
+def search_q(q):
+    '''
+    The wells table's search: the label as shown ("Hopkins OS-1": lease name
+    and well number), or the API number however it's written. We store the
+    10-digit API bare; CalGEM writes it with dashes ("04-030-66559") and
+    sometimes with a 4-digit sidetrack suffix (14 digits), so a query that is
+    only digits once dashes and spaces are gone matches on its first 10.
+    '''
+    match = Q(label_search__icontains=q) | Q(api__icontains=q)
+    digits = q.replace('-', '').replace(' ', '')
+    if digits.isdigit():
+        match |= Q(api__icontains=digits[:10])
+    return match
+
+
 def filter_wells(queryset, *, q=None, status=None, types=None, operator=None, field=None, hpz=False):
     """`queryset` narrowed by the Oil & gas table's filters (the table, its CSV and the map's wells)."""
     if q:
-        queryset = queryset.filter(Q(lease_name__icontains=q) | Q(api__icontains=q))
+        queryset = queryset.annotate(
+            label_search=Concat('lease_name', Value(' '), 'well_number'),
+        ).filter(search_q(q))
     if status:
         queryset = queryset.filter(status__in=status)
     if types:

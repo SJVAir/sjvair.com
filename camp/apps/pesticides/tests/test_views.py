@@ -754,7 +754,7 @@ class HomeTests(RollupTestMixin, TestCase):
         html = response.content.decode()
         cards = html[html.index('entry-cards'):html.index('class="columns landing-top"')]
         # Products, chemicals, commodities, records and notices, in that order.
-        titles = ['Products', 'Chemicals', 'Commodities', 'Records', 'Notices', 'Schools']
+        titles = ['Products', 'Chemicals', 'Commodities', 'Records', 'SprayDays', 'Schools']
         positions = [cards.index(f'<p class="title is-5">{title}</p>') for title in titles]
         assert positions == sorted(positions)
         assert reverse('pesticides:records') in cards and reverse('pesticides:notice-list') in cards

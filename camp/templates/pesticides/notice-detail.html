@@ -4,7 +4,7 @@
 {% block title %}Notice of intent · {{ object.scheduled_application|date:'M j, Y' }} | {{ block.super }}{% endblock %}
 {% block body-class %}{{ block.super }} notice-detail{% endblock %}
 {% block breadcrumb-list %}
-<li><a href="{% url 'pesticides:notice-list' %}">Notices</a></li>
+<li><a href="{% url 'pesticides:notice-list' %}">SprayDays</a></li>
 <li class="is-active"><a aria-current="page">{{ object.scheduled_application|date:'M j, Y' }}</a></li>
 {% endblock %}
 

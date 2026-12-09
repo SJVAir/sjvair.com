@@ -18,13 +18,11 @@
   // as is, which reads it as a MapTiler style id.
   var TILE_STYLE_PATHS = {
     streets: ['STREETS'],
-    'basic-v2': ['BASIC'],
     'bright-v2': ['BRIGHT'],
     dataviz: ['DATAVIZ'],
     'dataviz-light': ['DATAVIZ', 'LIGHT'],
     'topo-v2': ['TOPO'],
     'outdoor-v2': ['OUTDOOR'],
-    'toner-v2': ['TONER'],
     hybrid: ['HYBRID'],
   };
   var PHONE_QUERY = '(max-width: 768px)';
