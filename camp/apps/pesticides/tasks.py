@@ -4,11 +4,16 @@ from django_huey import db_periodic_task, db_task, get_queue
 from huey import crontab
 
 
+# Heroku can kill a worker mid-task (deploys, daily restarts). A lock without
+# a TTL would then be stranded and every later run would silently skip, so
+# each TTL is longer than the slowest run and shorter than the schedule.
+
+
 @db_periodic_task(crontab(minute='0', hour='14'), priority=50)
 def fetch_pesticide_notices():
     from camp.apps.pesticides import stats
     from camp.apps.pesticides.spraydays import fetch_applications
-    with get_queue('primary').lock_task('fetch-pesticide-notices'):
+    with get_queue('primary').lock_task('fetch-pesticide-notices', ttl=2 * 60 * 60):
         # Bump even on failure: a partial fetch may have changed notices.
         try:
             fetch_applications()
@@ -22,7 +27,7 @@ def fetch_pesticide_notices():
 @db_periodic_task(crontab(minute='15', hour='*/6'), priority=20)
 def refresh_pesticide_landing_stats():
     from camp.apps.pesticides.stats import refresh_landing_stats
-    with get_queue('primary').lock_task('refresh-pesticide-landing-stats'):
+    with get_queue('primary').lock_task('refresh-pesticide-landing-stats', ttl=60 * 60):
         refresh_landing_stats()
 
 
@@ -37,5 +42,5 @@ def warm_pesticide_caches():
 @db_task(priority=10)
 def warm_pesticide_caches_now():
     from camp.apps.pesticides import warm
-    with get_queue('primary').lock_task('warm-pesticide-caches'):
+    with get_queue('primary').lock_task('warm-pesticide-caches', ttl=50 * 60):
         warm.warm()

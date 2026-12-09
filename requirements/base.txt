@@ -41,7 +41,7 @@ geopandas==1.1.3
 geopy==2.5.0
 gunicorn==26.0.0
 hiredis==3.4.0
-huey==3.3.0
+huey==3.5.4
 peewee==4.2.6
 invoke==3.0.3
 jsonschema==4.26.0
