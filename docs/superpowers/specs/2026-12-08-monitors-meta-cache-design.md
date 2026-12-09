@@ -42,6 +42,9 @@ can't reuse it.
   the keys per host, so invalidation can't delete one key. It moves a generation number stored in
   the cache, which is part of every meta key: one write retires every host's entry. A missing
   generation (cache restart, eviction) starts a new one, which only means a miss.
+- **Also in the key (added while planning):** the deploy's `COMMIT_HASH`, so a deploy that changes
+  scales or labels never serves the old body from a day-old entry, and `DEFAULT_POLLUTANT`. The
+  query string is left out: the endpoint takes no parameters, so `?foo=1` shares the entry.
 - **Browser:** every 200 (hit or miss) is sent `Cache-Control: public, max-age=3600`.
 - **Fewer queries on a miss (builder's call):** the per-pair `get_default_calibration` calls read
   from one `DefaultCalibration` query made per request, not one query per pair. Same values; the
@@ -57,6 +60,10 @@ The hour's browser delay and its reason (thousands of widget clients load the en
 - the PR description.
 
 ## Testing
+
+Found while building: the base body isn't byte-stable between processes. `data.entries` follows
+`BaseEntry.get_subclasses()`, a set of classes, so its key order varies per process (values
+identical). The byte pin is exact except for that order.
 
 - **Byte pin:** capture the body from the base code into a test fixture before any change, assert
   the new code returns the same bytes on a miss and on a hit, and prove the pin by restoring the
