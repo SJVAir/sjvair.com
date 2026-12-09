@@ -1,3 +1,5 @@
+from constance import config as constance_config
+from django.utils import timezone
 from django_huey import db_periodic_task, db_task, get_queue
 from huey import crontab
 
@@ -10,6 +12,9 @@ def fetch_pesticide_notices():
         # Bump even on failure: a partial fetch may have changed notices.
         try:
             fetch_applications()
+            # Stamped only on success: the health check reads it, and the
+            # newest notice's age can't tell a quiet winter week from a dead feed.
+            constance_config.SPRAYDAYS_LAST_FETCH_AT = timezone.now()
         finally:
             stats.bump_notices_version()
 

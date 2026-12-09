@@ -16,7 +16,14 @@ from health_check.views import HealthCheckView
 from camp.apps.accounts.views import TwilioInboundSMS
 from camp.apps.alerts.views import TwilioStatusCallback
 from camp.apps.calheatscore.health_checks import CalHeatScoreHealthCheck
+from camp.apps.emissions.health_checks import (
+    CarbonMapperHealthCheck,
+    ICISAirHealthCheck,
+    WellSTARHealthCheck,
+)
 from camp.apps.forecasts.health_checks import ForecastsHealthCheck
+from camp.apps.pesticides.health_checks import SprayDaysHealthCheck
+from camp.apps.tempo.health_checks import TempoHealthCheck
 from camp.apps.monitors.health_checks import (
     AirGradientHealthCheck,
     AirNowHealthCheck,
@@ -99,6 +106,11 @@ urlpatterns += [path('system-status/', include(([
             VOZBoxHealthCheck,
             CalHeatScoreHealthCheck,
             ForecastsHealthCheck,
+            WellSTARHealthCheck,
+            SprayDaysHealthCheck,
+            ICISAirHealthCheck,
+            CarbonMapperHealthCheck,
+            TempoHealthCheck,
         ],
         extra_context={'title': 'Data Feeds'},
     ), name='data-feeds'),
