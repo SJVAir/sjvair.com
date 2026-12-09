@@ -19,6 +19,7 @@ from django.utils.functional import cached_property
 from django.views.decorators.csrf import csrf_exempt
 
 from camp.apps.alerts.evaluator import AlertEvaluator
+from camp.apps.calibrations.utils import resolve_default_calibration
 from camp.apps.entries.guidelines import school_guidelines_json
 from camp.apps.entries.models import BaseEntry, PM25
 from camp.apps.entries.stages import STAGE_DESCRIPTIONS, Stage
@@ -147,7 +148,7 @@ class MonitorMetaEndpoint(Endpoint):
             return display
         return 'pm25'
 
-    def get_monitors(self, published):
+    def get_monitors(self, published, stored):
         payload = {}
 
         monitor_subclasses = sorted(Monitor.get_enabled_subclasses(), key=lambda c: c.monitor_type)
@@ -167,7 +168,10 @@ class MonitorMetaEndpoint(Endpoint):
                     'published': (monitor_model.monitor_type, entry_model.entry_type) in published,
                     'allowed_stages': config.get('allowed_stages', []),
                     'default_stage': monitor_model.get_default_stage(entry_model),
-                    'default_calibration': monitor_model.get_default_calibration(entry_model),
+                    'default_calibration': resolve_default_calibration(
+                        monitor_model, entry_model,
+                        stored.get((monitor_model.monitor_type, entry_model.entry_type)),
+                    ),
                     'processors': {
                         stage: sorted([proc.name for proc in processors])
                         for stage, processors
@@ -254,12 +258,19 @@ class MonitorMetaEndpoint(Endpoint):
 
     def get(self, request, *args, **kwargs):
         from camp.apps.calibrations.models import DefaultCalibration
-        published = DefaultCalibration.objects.published_pairs()
+        # One read of the table: the published pairs and each pair's
+        # stored calibration (resolved per pair in get_monitors).
+        stored = {
+            (monitor_type, entry_type): calibration
+            for monitor_type, entry_type, calibration
+            in DefaultCalibration.objects.values_list('monitor_type', 'entry_type', 'calibration')
+        }
+        published = set(stored)
         return {'data': {
             'default_pollutant': self.get_default_pollutant(),
             'available_pollutants': DefaultCalibration.objects.available_pollutants(published),
             'monitor_groups': self.get_monitor_groups(),
-            'monitors': self.get_monitors(published),
+            'monitors': self.get_monitors(published, stored),
             'entries': self.get_entries(request),
             'stages': self.get_stages(),
             'processors': self.get_processors(),
