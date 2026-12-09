@@ -16,6 +16,40 @@
 
 {% block body-class %}map{% endblock %}
 
+{% block announcement %}
+{# Versioned key: a new announcement gets a new key and shows again. #}
+<script>
+    try {
+        if (localStorage.getItem('sjvair-announcement-data-tools-2026-12')) {
+            document.documentElement.classList.add('announcement-dismissed');
+        }
+    } catch (e) {}
+</script>
+<section class="announcement" aria-label="Announcement" data-announcement-key="sjvair-announcement-data-tools-2026-12">
+    <div class="announcement-inner">
+        <p class="announcement-text">
+            <strong>New:</strong> free tools to explore pesticide use and facility air pollution across the San Joaquin Valley.
+        </p>
+        <p class="announcement-links">
+            <a href="{% url 'pesticides:home' %}">Explore pesticide use</a>
+            <a href="{% url 'emissions:home' %}">Explore facility emissions</a>
+            <a href="{% url 'tools' %}">Learn more</a>
+        </p>
+        <button type="button" class="announcement-close" aria-label="Dismiss announcement">
+            <span aria-hidden="true">&times;</span>
+        </button>
+    </div>
+</section>
+<script>
+    document.querySelector('.announcement-close').addEventListener('click', function () {
+        var banner = document.querySelector('.announcement');
+        try { localStorage.setItem(banner.dataset.announcementKey, '1'); } catch (e) {}
+        document.documentElement.classList.add('announcement-dismissed');
+        document.getElementById('main').focus();
+    });
+</script>
+{% endblock %}
+
 {% block main %}
 <div id="SJVAirMonitorMap"></div>
 {% endblock %}
