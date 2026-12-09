@@ -45,6 +45,9 @@ can't reuse it.
 - **Also in the key (added while planning):** the deploy's `COMMIT_HASH`, so a deploy that changes
   scales or labels never serves the old body from a day-old entry, and `DEFAULT_POLLUTANT`. The
   query string is left out: the endpoint takes no parameters, so `?foo=1` shares the entry.
+- **From the review:** the bump runs on commit (`transaction.on_commit`), so a request between the
+  save and the commit can't cache the old rows under the new version; and the key carries the
+  request's language, since labels and guidelines are lazy translations (none translated today).
 - **Browser:** every 200 (hit or miss) is sent `Cache-Control: public, max-age=3600`.
 - **Fewer queries on a miss (builder's call):** the per-pair `get_default_calibration` calls read
   from one `DefaultCalibration` query made per request, not one query per pair. Same values; the

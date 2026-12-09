@@ -13,7 +13,7 @@ from django.conf import settings
 from django.contrib.gis.db.models.functions import Distance
 from django.db.models import Exists, OuterRef, Q
 from django.http import Http404, HttpResponse, StreamingHttpResponse
-from django.utils import timezone
+from django.utils import timezone, translation
 from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.views.decorators.csrf import csrf_exempt
@@ -284,9 +284,9 @@ class MonitorMetaEndpoint(CachedEndpointMixin, MonitorMetaPayload):
 
     Every widget page load reads this, so it is cached on the server for a day
     and in browsers for an hour. The server entry is per host (the school
-    guidelines URL is absolute), per deploy (COMMIT_HASH), per DEFAULT_POLLUTANT
-    and per DefaultCalibration version, so a save or delete of a row retires
-    it at once. The query string is ignored: the endpoint takes no parameters.
+    guidelines URL is absolute), per language, per deploy (COMMIT_HASH), per
+    DEFAULT_POLLUTANT and per DefaultCalibration version, so a committed save
+    or delete of a row retires it. The query string is ignored: the endpoint takes no parameters.
     """
 
     cache_timeout = 86400
@@ -300,6 +300,8 @@ class MonitorMetaEndpoint(CachedEndpointMixin, MonitorMetaPayload):
             'defaults': defaults_version(),
             'release': settings.COMMIT_HASH or '',
             'pollutant': settings.DEFAULT_POLLUTANT,
+            # Labels and guidelines are lazy translations rendered per request.
+            'lang': translation.get_language(),
         }
 
     def get(self, request, *args, **kwargs):

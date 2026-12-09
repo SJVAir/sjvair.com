@@ -287,11 +287,13 @@ zones are missing there; see SJVAPCD Forecast Setup).
   `camp/apps/entries/guidelines.py`: activity keys are permanent, the text is verbatim from the
   old schools page, and the `/guidelines/` pages render from the same source.
 - **`monitors/meta/` cache**: cached server-side 24 h as the encoded body (`cache_encoded`,
-  `cache_key_version` 1), keyed by host (the school guidelines URL is absolute), `COMMIT_HASH`
-  (each deploy starts fresh), `DEFAULT_POLLUTANT` and the `DefaultCalibration` version
-  (`camp/apps/calibrations/signals.py`: any save or delete, `loaddata` included, retires every
-  host's entry; `QuerySet.update()` and raw SQL send no signal, so they wait out the 24 h or need
-  `?_cc=1` per host). The query string is ignored. A miss runs one query. 200s are
+  `cache_key_version` 1), keyed by host (the school guidelines URL is absolute), language (labels
+  and guidelines are lazy translations), `COMMIT_HASH` (each deploy starts fresh),
+  `DEFAULT_POLLUTANT` and the `DefaultCalibration` version (`camp/apps/calibrations/signals.py`:
+  any save or delete, `loaddata` included, retires every host's entry once it commits, through
+  `on_commit`; `QuerySet.update()`, raw SQL and data migrations send no signal, so they wait out
+  the 24 h, need `?_cc=1` per host and language, or come with a deploy, whose `COMMIT_HASH`
+  starts fresh keys). The query string is ignored. A miss runs one query. 200s are
   `public, max-age=3600`: **browsers can show a `DefaultCalibration` edit up to an hour late**.
   This was accepted (2026-12-08) because the web widget loads this on every page view, on
   thousands of clients, and the edits are rare. The `entries` key order follows

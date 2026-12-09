@@ -68,15 +68,17 @@ class MonitorMetaCacheTests(TestCase):
     def test_save_invalidates(self):
         Client().get(URL)
         row = DefaultCalibration.objects.get(monitor_type='purpleair', entry_type='pm25')
-        row.calibration = 'PM25_UnitedStates'
-        row.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            row.calibration = 'PM25_UnitedStates'
+            row.save()
 
         changed = Client().get(URL)
         assert changed['X-Cache-Status'] == 'MISS'
         entry = get_response_data(changed)['data']['monitors']['purpleair']['entries']['pm25']
         assert entry['default_calibration'] == 'PM25_UnitedStates'
 
-        row.delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            row.delete()
         deleted = Client().get(URL)
         assert deleted['X-Cache-Status'] == 'MISS'
         entry = get_response_data(deleted)['data']['monitors']['purpleair']['entries']['pm25']
@@ -87,3 +89,10 @@ class MonitorMetaCacheTests(TestCase):
         with override_settings(COMMIT_HASH='abc'):
             response = Client().get(URL)
         assert response['X-Cache-Status'] == 'MISS'
+
+    def test_language_gets_its_own_entry(self):
+        # The payload renders lazy translated strings (labels, guidelines), so
+        # a language must never be served another language's body.
+        Client().get(URL, HTTP_ACCEPT_LANGUAGE='en')
+        spanish = Client().get(URL, HTTP_ACCEPT_LANGUAGE='es')
+        assert spanish['X-Cache-Status'] == 'MISS'

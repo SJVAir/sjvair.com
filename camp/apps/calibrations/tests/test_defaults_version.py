@@ -24,19 +24,27 @@ class DefaultsVersionTests(TestCase):
         assert version
         assert defaults_version() == version
 
-    def test_save_and_delete_bump(self):
+    def test_save_and_delete_bump_on_commit(self):
+        # The bump waits for the commit: a request between the bump and the
+        # commit would otherwise cache the old rows under the new version.
         version = defaults_version()
-        row = DefaultCalibration.objects.create(
-            monitor_type='purpleair', entry_type='pm25', calibration='')
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            row = DefaultCalibration.objects.create(
+                monitor_type='purpleair', entry_type='pm25', calibration='')
+        assert defaults_version() == version
+        for callback in callbacks:
+            callback()
         assert defaults_version() != version
 
         version = defaults_version()
-        row.calibration = 'PM25_EPA_Oct2021'
-        row.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            row.calibration = 'PM25_EPA_Oct2021'
+            row.save()
         assert defaults_version() != version
 
         version = defaults_version()
-        row.delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            row.delete()
         assert defaults_version() != version
 
 

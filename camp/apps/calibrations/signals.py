@@ -3,12 +3,13 @@ A version for the DefaultCalibration table, kept in the cache.
 
 Anything cached from DefaultCalibration rows (monitors/meta/) carries the
 version in its key. Saving or deleting a row (admin, ORM, loaddata) replaces
-it, which retires those entries at once. QuerySet.update() and raw SQL send
-no signal and leave it alone.
+it once the change commits, which retires those entries. QuerySet.update(), raw SQL and
+migrations (historical models) send no signal and leave it alone.
 """
 import uuid
 
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
@@ -33,4 +34,7 @@ def bump_defaults_version() -> None:
 @receiver(post_save, sender=DefaultCalibration)
 @receiver(post_delete, sender=DefaultCalibration)
 def default_calibration_changed(sender, **kwargs):
-    bump_defaults_version()
+    # After the commit: the admin and loaddata save inside a transaction, and a
+    # request between an early bump and the commit would cache the old rows
+    # under the new version. Outside a transaction it runs at once.
+    transaction.on_commit(bump_defaults_version)
