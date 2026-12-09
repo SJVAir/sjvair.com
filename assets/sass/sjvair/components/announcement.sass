@@ -1,66 +1,42 @@
-// Site-wide announcement band, directly under the navbar (homepage only for now).
-// Dismissal is stored in localStorage under the banner's versioned key; an inline
-// script adds .announcement-dismissed to <html> before the band paints.
+// Homepage announcement band under the navbar. Dismissal is stored in localStorage
+// under the banner's versioned key; an inline script adds .announcement-dismissed
+// to <html> before the band paints. Everything but the gradient and the layout
+// below comes from Bulma.
 .announcement
-  background-color: $link-blue
-  color: $white
-  font-size: 0.9rem
-  line-height: 1.4
+  background: linear-gradient(100deg, #0e2f55 0%, $link-blue 70%, #2a86c8 100%)
+  border-bottom: 3px solid #ffc83d
+
+  // Wide (desktop navbar): one line, the free space before the close button.
+  // The menu's right edge sits a navbar-item padding outside the container,
+  // as the navbar's does.
+  // The tag sits in the copy's line. Aligned on the baseline it moves a few px
+  // when Font Awesome swaps the <i> for an <svg>; aligned to the line's top it
+  // doesn't, and (as tall as the line) it adds nothing to the line box.
+  .tag
+    vertical-align: top
   .announcement-inner
-    display: flex
     align-items: center
-    gap: 0.25rem 1.5rem
-    padding: 0.5rem 0.75rem 0.5rem 1.25rem
-  .announcement-text
-    flex: 1 1 auto
-    margin: 0
-    strong
-      color: inherit
-  .announcement-links
-    display: flex
+    @include desktop
+      margin-right: -0.75rem
+  .announcement-content
+    align-items: center
     flex-wrap: wrap
-    gap: 0.25rem 1.25rem
-    margin: 0
-    a
-      color: $white
-      font-weight: 600
-      text-decoration: underline
-      text-underline-offset: 0.2em
-      &:hover
-        text-decoration-thickness: 2px
-  a, .announcement-close
-    &:focus-visible
-      outline: 2px solid $white
-      outline-offset: 2px
-      border-radius: 2px
-  .announcement-close
-    flex: none
-    align-self: flex-start
-    width: 2rem
-    height: 2rem
-    margin-left: auto
-    background: transparent
-    border: 0
-    color: $white
-    font-size: 1.5rem
-    line-height: 1
-    cursor: pointer
-    border-radius: 4px
-    &:hover
-      background-color: rgba($white, 0.18)
-  @include mobile
-    position: relative
+
+  // Narrower (touch navbar): tag, copy and button stacked, close button top-right.
+  // Padding matches the navbar: the logo sits 0.75rem in; the close button is
+  // centred on the burger.
+  @include touch
+    .container
+      padding: 0 1rem 0 0.75rem
     .announcement-inner
-      flex-wrap: wrap
-      padding-right: 2.75rem
-    .announcement-text
-      flex-basis: 100%
-    .announcement-links
-      flex-basis: 100%
-    .announcement-close
-      position: absolute
-      top: 0.25rem
-      right: 0.25rem
+      align-items: flex-start
+      // Centre the close button on the copy's first line (1.5rem tall).
+      .delete
+        margin-top: 0.15rem
+    .announcement-content
+      flex-direction: column
+      align-items: flex-start
+      gap: 0.5rem
 
 html.announcement-dismissed .announcement
   display: none

@@ -25,17 +25,26 @@
         }
     } catch (e) {}
 </script>
-<section class="announcement" aria-label="Announcement" data-announcement-key="sjvair-announcement-data-tools-2026-12">
-    <div class="announcement-inner">
-        <p class="announcement-text">
-            <strong>New:</strong> free tools to explore pesticide use and facility air pollution across the San Joaquin Valley.
-        </p>
-        <p class="announcement-links">
-            <a href="{% url 'tools' %}">Learn more</a>
-        </p>
-        <button type="button" class="announcement-close" aria-label="Dismiss announcement">
-            <span aria-hidden="true">&times;</span>
-        </button>
+<section class="announcement has-text-white" aria-label="Announcement" data-announcement-key="sjvair-announcement-data-tools-2026-12">
+    <div class="container">
+        <div class="announcement-inner is-flex py-2">
+            <div class="announcement-content is-flex is-flex-grow-1">
+                <p class="has-text-weight-semibold mr-3">
+                    <span class="tag is-warning is-size-7 is-uppercase has-text-weight-bold mr-2">
+                        <span class="icon-text">
+                            <span class="icon"><i class="fas fa-sparkles" aria-hidden="true"></i></span>
+                            <span>New</span>
+                        </span>
+                    </span>
+                    Free tools to explore pesticide use and facility air pollution across the San Joaquin Valley.
+                </p>
+                <a class="button is-white is-small" href="{% url 'tools' %}">
+                    <span>Learn more</span>
+                    <span class="icon"><i class="fas fa-arrow-right" aria-hidden="true"></i></span>
+                </a>
+            </div>
+            <button type="button" class="delete announcement-close ml-3" aria-label="Dismiss announcement"></button>
+        </div>
     </div>
 </section>
 <script>

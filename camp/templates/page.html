@@ -26,10 +26,10 @@
             <div class="navbar-start">
                 <a class="navbar-item" href="/alerts/">Text Alerts</a>
                 <a class="navbar-item has-text-weight-medium" href="/app/">Get the App!</a>
-                <a class="navbar-item" href="{% url 'pesticides:notice-list' %}">SprayDays <span class="tag is-success explorer-beta ml-2">Beta</span></a>
+                <a class="navbar-item" href="{% url 'pesticides:notice-list' %}"><span class="icon-text"><span class="icon has-text-orange"><i class="fa-solid fa-location-arrow"></i></span><span>SprayDays</span></span></a>
                 {# The explorers are public; a tool still in beta goes in a beta_tools check. #}
                 <div class="navbar-item has-dropdown is-hoverable">
-                    <a class="navbar-link">Data Tools</a>
+                    <a class="navbar-link" href="{% url 'tools' %}">Data Tools</a>
                     <div class="navbar-dropdown">
                         <a class="navbar-item" href="{% url 'pesticides:home' %}">
                             <span class="icon"><span class="fa-regular fa-fw fa-spray-can-sparkles"></span></span>
