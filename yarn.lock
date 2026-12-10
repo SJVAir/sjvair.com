@@ -242,10 +242,10 @@
   resolved "https://registry.npmjs.org/@mdn/browser-compat-data/-/browser-compat-data-6.1.5.tgz"
   integrity sha512-PzdZZzRhcXvKB0begee28n5lvwAcinGKYuLZOVxHAZm+n7y01ddEGfdS1ZXRuVcV+ndG6mSEAE8vgudom5UjYg==
 
-"@sjvair/web-widget@^2.1.0":
-  version "2.1.0"
-  resolved "https://registry.npmjs.org/@sjvair/web-widget/-/web-widget-2.1.0.tgz"
-  integrity sha512-ZxTZpmVssLmaawWFm5HtJ08cjuK1I97HqWs44nzFYwCO3DLUPJubjluPni8K3S4XFjKqmkENTSrIa3ex4wfHzQ==
+"@sjvair/web-widget@^2.2.0":
+  version "2.2.0"
+  resolved "https://registry.yarnpkg.com/@sjvair/web-widget/-/web-widget-2.2.0.tgz#bfdba690b2ecf83d12717fdfa4e8a3f1616a0d22"
+  integrity sha512-LGF4sPmE4gtu0QI/FL9m/Kf9U6eFvghDEwFR+xrhWPAgKOMisVAud9g9xiU+C5WPFgv2FZCIhOJWgQgwFId6dw==
 
 "@types/geojson@^7946.0.16":
   version "7946.0.16"
