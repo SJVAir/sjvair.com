@@ -16,6 +16,7 @@ import subprocess
 import zoneinfo
 
 import dj_database_url
+import peewee
 
 from django.conf.locale import LANG_INFO
 from django.utils.translation import gettext_lazy as _
@@ -523,10 +524,21 @@ DJANGO_HUEY = {
     }
 }
 
+# huey >= 3.5 records stats to a sqlite file by default. Each Heroku dyno has its
+# own disk, so the web dashboard would never see the consumers' events: record
+# to the Django database instead. peewee connects lazily, on first use.
 HUEY_STATS = {
     'capture_args': False,
     'retention_hours': 24,
     'max_events': 250_000,
+    'database': peewee.PostgresqlDatabase(DATABASES['default']['NAME'], **{
+        key: value for key, value in {
+            'user': DATABASES['default'].get('USER'),
+            'password': DATABASES['default'].get('PASSWORD'),
+            'host': DATABASES['default'].get('HOST'),
+            'port': int(DATABASES['default']['PORT']) if DATABASES['default'].get('PORT') else None,
+        }.items() if value
+    }),
 }
 
 MAX_QUEUE_SIZE = int(env('MAX_QUEUE_SIZE', 500))

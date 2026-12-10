@@ -18,7 +18,7 @@ def configure_queue_stats(queue_name, queue=None, db=None):
         from huey.contrib.stats import database as stats_proxy
         from huey.contrib.stats import enable_stats
         from huey.contrib.djhuey.stats import admin as stats_admin
-        from huey.contrib.djhuey.stats.apps import stats_database
+        from huey.contrib.djhuey.stats.apps import stats_database, stats_options
 
         if queue is None:
             queue = get_queue(queue_name)
@@ -27,7 +27,7 @@ def configure_queue_stats(queue_name, queue=None, db=None):
             return None
 
         if db is None:
-            db, options = stats_database()
+            db, options = stats_database(), stats_options()
         else:
             options = {}
 
