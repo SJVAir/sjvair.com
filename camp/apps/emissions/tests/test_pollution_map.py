@@ -1,12 +1,17 @@
+import json
 from decimal import Decimal
+from io import StringIO
 from unittest.mock import MagicMock, patch
 
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase
 
 import pytest
 
 from camp.apps.emissions.importers import pollution_map
-from camp.apps.emissions.models import Facility
+from camp.apps.emissions import stats
+from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport
 
 HEADER = (
     '["FAC_ID","YEAR","CO","CON","FACID","AB","ABN","DIS","DISN","FNAME","FSTREET","FCITY","FZIP","LAT","LON",'
@@ -89,6 +94,14 @@ class ClientTests(TestCase):
             assert len(pollution_map.fetch_facility('10_SJV_SJU_1', 'a24_cei_facems_geoid')) == 2
         assert sleep.call_args.args[0] == 30
 
+    def test_retry_after_is_capped(self):
+        limited = MagicMock(status_code=429, text='', headers={'Retry-After': '86400'})
+        ok = MagicMock(status_code=200, text=BODY, headers={})
+        with patch.object(pollution_map.requests, 'get', side_effect=[limited, ok]), \
+                patch.object(pollution_map.time, 'sleep') as sleep:
+            pollution_map.fetch_facility('10_SJV_SJU_1', 'a24_cei_facems_geoid')
+        assert sleep.call_args.args[0] == 600
+
     def test_fetch_non_retryable_status_fails_at_once(self):
         gone = MagicMock(status_code=404, text='', headers={})
         with patch.object(pollution_map.requests, 'get', return_value=gone) as get, \
@@ -110,4 +123,187 @@ class ClientTests(TestCase):
         rho, n = pollution_map.rank_agreement({1: 1, 2: 2, 3: 3, 4: 0}, {1: 30, 2: 20, 3: 10, 4: 5})
         assert (round(rho, 6), n) == (-1.0, 3)
         assert pollution_map.rank_agreement({1: 1}, {1: 1}) == (None, 1)
+        assert pollution_map.rank_agreement({1: 1, 2: 2, 3: 3, 4: None}, {1: 1, 2: 2, 3: 3, 4: 4}) == (1.0, 3)
+        assert pollution_map.rank_agreement({1: 1, 2: 2, 3: 3, 4: 4}, {1: 1, 2: 2, 3: 3, 4: None}) == (1.0, 3)
         assert pollution_map.rank_agreement({1: 1, 2: 1, 3: 1}, {1: 1, 2: 2, 3: 3})[0] is None
+
+
+COLUMNS = json.loads(HEADER)
+
+
+def make_row(co, ab, dis, facid, year, pmt, pm25, scores=(.02, .94, 1.3)):
+    values = dict.fromkeys(COLUMNS)
+    values.update(
+        YEAR=year, CO=co, AB=ab, DIS=dis, FACID=facid, PMT=pmt, PM2_5T=pm25,
+        ACUTE_SCORE=scores[0], CHRON_SCORE=scores[1], CANC_SCORE=scores[2],
+        GEOID=f'{co}_{ab}_{dis}_{facid}',
+    )
+    return json.dumps([values[column] for column in COLUMNS])
+
+
+def make_body(rows):
+    return f'([\n{HEADER}' + ''.join(f',\n{row}' for row in rows) + '\n]);\n'
+
+
+class ImportCommandTests(TestCase):
+    fixtures = ['regions.yaml', 'emissions.yaml']
+
+    def setUp(self):
+        self.index = INDEX
+        self.statuses = {}
+        self.requests = []
+        self.specs = {
+            '10_SJV_SJU_1': [
+                (10, 'SJV', 'SJU', 1, 2024, 1.0, .9),
+                (10, 'SJV', 'SJU', 1, 2023, .8, .7),
+                (10, 'SJV', 'SJU', 1, 2019, 3.0, 2.0),
+            ],
+            '15_MD_KER_2': [
+                (15, 'MD', 'KER', 2, 2024, 20.0, 15.0),
+                (15, 'MD', 'KER', 2, 2023, 18.0, 13.0),
+            ],
+            '15_SJV_SJU_2': [],
+        }
+        self.bodies = {key: self.body_for(key) for key in self.specs}
+        patchers = [
+            patch.object(pollution_map.requests, 'get', side_effect=self.fake_get),
+            patch.object(pollution_map.time, 'sleep'),
+        ]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def body_for(self, geoid, without_year=None):
+        return make_body([
+            make_row(*spec) for spec in self.specs[geoid] if spec[4] != without_year
+        ])
+
+    def body_without_year(self, geoid, year):
+        return self.body_for(geoid, without_year=year)
+
+    def fake_get(self, url, headers=None, timeout=None):
+        self.requests.append(url)
+        if url == pollution_map.MAP_URL:
+            return MagicMock(status_code=200, text=self.index, headers={})
+        geoid = url.split('geoid=%27')[1].split('%27')[0]
+        status = self.statuses.get(geoid, 200)
+        return MagicMock(status_code=status, text=self.bodies.get(geoid, EMPTY), headers={})
+
+    def requested_urls(self):
+        return list(self.requests)
+
+    def facility_requests(self):
+        return [url.split('geoid=%27')[1].split('%27')[0] for url in self.requests if 'geoid=' in url]
+
+    def run_command(self, **options):
+        out = StringIO()
+        options.setdefault('pause', 0)
+        call_command('import_pollution_map', stdout=out, stderr=StringIO(), **options)
+        return out.getvalue()
+
+    def test_sets_pm25_and_scores_and_stamps(self):
+        self.run_command()
+        record = EmissionsRecord.objects.get(facility_id=1, year=2024)
+        assert record.pm25 == Decimal('0.9') and record.carb_cancer_score is not None
+        assert EmissionsRecord.objects.get(facility_id=1, year=2023).pm25 == Decimal('0.7')
+        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
+        assert (notes['report'], notes['fetched'], notes['not_found'], notes['unmatched_years']) == ('a24_cei_facems_geoid', 3, 1, 1)
+        assert notes['pm_mismatch'] == 0 and notes['failed'] == 0 and notes['remaining'] == 0
+        assert set(Facility.objects.values_list('pollution_map_report', flat=True)) == {'a24_cei_facems_geoid'}
+
+    def test_output_summary(self):
+        out = self.run_command()
+        assert 'a24_cei_facems_geoid: 3 facilities fetched (1 not at CARB, 0 failed, 0 without an air basin)' in out
+        assert '0 PM mismatches; 0 left' in out
+        assert 'rank agreement with CARB' in out
+
+    def test_never_creates(self):
+        before = (Facility.objects.count(), EmissionsRecord.objects.count())
+        self.run_command()
+        assert (Facility.objects.count(), EmissionsRecord.objects.count()) == before
+
+    def test_pm_mismatch_is_counted(self):
+        self.specs['10_SJV_SJU_1'][1] = (10, 'SJV', 'SJU', 1, 2023, 2.0, .7)
+        self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
+        self.run_command()
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['pm_mismatch'] == 1
+
+    def test_rows_for_another_facility_are_ignored(self):
+        self.specs['10_SJV_SJU_1'].append((11, 'SJV', 'SJU', 1, 2024, 5.0, 4.0))
+        self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
+        self.run_command()
+        assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == Decimal('0.9')
+
+    def test_resume_skips_fetched_facilities(self):
+        self.run_command(limit=1)
+        self.run_command()
+        assert self.facility_requests() == ['10_SJV_SJU_1', '15_SJV_SJU_2', '15_MD_KER_2']
+
+    def test_refresh_clears_years_carb_dropped(self):
+        self.run_command()
+        self.bodies['10_SJV_SJU_1'] = self.body_without_year('10_SJV_SJU_1', 2024)
+        self.run_command(refresh=True)
+        record = EmissionsRecord.objects.get(facility_id=1, year=2024)
+        assert record.pm25 is None and record.carb_cancer_score is None
+        assert EmissionsRecord.objects.get(facility_id=1, year=2023).pm25 == Decimal('0.7')
+
+    def test_failed_facility_is_not_marked(self):
+        self.statuses['15_SJV_SJU_2'] = 500
+        self.run_command()
+        assert Facility.objects.get(pk=2).pollution_map_report == ''
+        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
+        assert notes['failed'] == 1 and notes['remaining'] == 1
+
+    def test_broken_report_is_a_command_error(self):
+        self.bodies = {key: BROKEN for key in self.bodies}
+        with pytest.raises(CommandError):
+            self.run_command()
+        assert not Facility.objects.exclude(pollution_map_report='').exists()
+        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+
+    def test_stops_after_consecutive_failures(self):
+        plant = Facility.objects.get(pk=1)
+        for facid in range(100, 112):
+            Facility.objects.create(
+                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
+                metadata_year=2024, point=plant.point,
+            )
+            self.statuses[f'10_SJV_SJU_{facid}'] = 500
+        with pytest.raises(CommandError, match='10 failures in a row'):
+            self.run_command()
+        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+
+    def test_pinned_report_when_the_page_has_none(self):
+        self.index = '<html>\n// rpt=a24_cei_facems_geoid\n</html>'
+        out = self.run_command()
+        assert 'pinned' in out and 'rpt=a24_cei_facems_geoid' in self.requested_urls()[-1]
+
+    def test_newer_report_on_the_page_is_used_and_noted(self):
+        self.index = "<html>var u = 'rpt=a25_cei_facems_geoid';</html>"
+        out = self.run_command()
+        assert 'update PINNED_REPORT' in out and 'rpt=a25_cei_facems_geoid' in self.requested_urls()[-1]
+
+    def test_facility_option_and_pause(self):
+        plant = Facility.objects.get(pk=1)
+        cement = Facility.objects.get(pk=3)
+        # The clock: 0.0 at the first request's start, 0.2 on every call after, so the second must wait.
+        clock = iter([0.0])
+        with patch.object(pollution_map.time, 'monotonic', side_effect=lambda: next(clock, 0.2)):
+            self.run_command(facility=[plant.sqid, plant.sqid, cement.sqid], pause=1.0)
+        assert self.facility_requests() == ['10_SJV_SJU_1', '15_MD_KER_2']
+        waits = [call.args[0] for call in pollution_map.time.sleep.call_args_list]
+        assert waits and all(0 < wait <= 1.0 for wait in waits)
+
+    def test_unknown_facility_is_a_command_error(self):
+        with pytest.raises(CommandError):
+            self.run_command(facility=['nope'])
+
+    def test_rank_agreement_from_stored_scores(self):
+        self.run_command()
+        agreement = SourceImport.objects.get(source=pollution_map.SOURCE).notes['agreement']
+        assert agreement['year'] == 2024 and {'cancer', 'chronic', 'acute'} <= agreement.keys()
+
+    def test_bumps_the_cache_generation(self):
+        before = stats.generation()
+        self.run_command()
+        assert stats.generation() == before + 1

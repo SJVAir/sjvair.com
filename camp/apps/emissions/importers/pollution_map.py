@@ -35,6 +35,7 @@ REQUIRED_COLUMNS = {
     'YEAR', 'CO', 'DIS', 'FACID', 'PMT', 'PM2_5T', 'CANC_SCORE', 'CHRON_SCORE', 'ACUTE_SCORE',
 }
 BACKOFF = (5, 15, 45, 135)
+MAX_RETRY_AFTER = 600
 
 REPORT_RE = re.compile(r'rpt=(a\d{2}_cei_facems_geoid)')
 # A string literal (left alone) or a number with a leading dot (`.716`, `-.5`).
@@ -101,7 +102,7 @@ def parse_response(text):
 
 def _retry_after(response):
     try:
-        return int(response.headers.get('Retry-After'))
+        return min(int(response.headers.get('Retry-After')), MAX_RETRY_AFTER)
     except (AttributeError, TypeError, ValueError):
         return 0
 
@@ -143,7 +144,10 @@ def _average_ranks(values):
 
 def rank_agreement(carb, ours):
     """(Spearman rho, n) over keys in both with both values > 0; rho None if n < 3 or no spread."""
-    keys = [key for key in carb if key in ours and carb[key] > 0 and ours[key] > 0]
+    keys = [
+        key for key, value in carb.items()
+        if value is not None and ours.get(key) is not None and value > 0 and ours[key] > 0
+    ]
     n = len(keys)
     if n < 3:
         return None, n
@@ -156,3 +160,33 @@ def rank_agreement(carb, ours):
         return None, n
     covariance = sum((x - mean_a) * (y - mean_b) for x, y in zip(a, b))
     return covariance / math.sqrt(var_a * var_b), n
+
+
+# Each score's weight column on ToxicPollutant.
+SCORE_WEIGHTS = {'cancer': 'cancer_weight', 'chronic': 'chronic_weight', 'acute': 'acute_weight'}
+
+
+def year_agreement(year):
+    """
+    {'cancer'|'chronic'|'acute': (Spearman rho or None, n)} for one year: CARB's
+    stored score per facility against our own weighted toxic pounds
+    (Sum of lbs x weight over the facility's toxics), through `rank_agreement`.
+    """
+    from django.db.models import Sum
+
+    from camp.apps.emissions import stats
+    from camp.apps.emissions.models import EmissionsRecord, ToxicEmission, ToxicPollutant
+
+    result = {}
+    for name, weight_field in SCORE_WEIGHTS.items():
+        carb = dict(
+            EmissionsRecord.objects.filter(year=year, **{f'carb_{name}_score__isnull': False})
+            .values_list('facility_id', f'carb_{name}_score')
+        )
+        ours = dict(
+            ToxicEmission.objects.filter(year=year, pollutant__kind=ToxicPollutant.Kind.TOXIC)
+            .values('facility_id').annotate(total=Sum(stats.weighted_lbs(weight_field)))
+            .values_list('facility_id', 'total')
+        )
+        result[name] = rank_agreement(carb, ours)
+    return result
