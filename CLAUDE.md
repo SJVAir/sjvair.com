@@ -60,6 +60,15 @@ Steps 2–4 are idempotent and safe to re-run. Re-running `import_pur` for a giv
 deletes and reimports that year's records. Run `import_comptox --phase search` first whenever
 new PUR years are added (new chemicals may appear); then re-run `equals` and `hazard`.
 
+## Healthy Places Index
+
+California Healthy Places Index 3.0 (PHASoCal), per census tract, in `camp.apps.hpi` (`HPI3`). The CSVs in
+`datafiles/hpi/` come from `scripts/hpi/convert.py`; rerun it only when PHASoCal publishes a new file.
+Import with `docker compose run --rm web python manage.py import_hpi --dry-run`, then without; it is idempotent
+(2010 from the original file, 2020 from HPI's crosswalk). API: `/api/2.0/hpi/3.0/` and
+`/api/2.0/hpi/3.0/<tract>/`, both with `?year=` (2010 or 2020, default 2020). Percentiles are 0-1 and higher means
+healthier, the opposite of CES. No catalog entry yet.
+
 ## SJVAPCD Forecast Setup
 
 One-time setup, required per environment before the daily forecast task
