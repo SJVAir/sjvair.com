@@ -57,7 +57,7 @@ class FacilityHeaderTests(TestCase):
         assert 'AB 617 community' not in content
 
     def test_stat_row_leads_with_the_scope_pollutant(self):
-        content = self.detail('TEST PLANT')
+        content = self.client.get(Facility.objects.get(name='TEST PLANT').get_absolute_url() + '?pollutant=nox').content.decode()
         stats = content[content.index('facility-stats'):content.index('Emissions in 2024')]
         assert '<p class="heading">Nitrogen oxides, 2024</p>' in stats
         assert ' in Fresno County</p>' in stats and '#1 of ' in stats
@@ -240,7 +240,7 @@ class FacilityAmmoniaRowTests(TestCase):
         section = content[content.index('Emissions in 2024'):]
         table = section[:section.index('</table>')]
         assert 'Ammonia' not in table
-        assert 'Not reported in 2024: PM2.5, ROG, SOx, CO, TOG.' in section
+        assert 'Not reported in 2024: ROG, SOx, CO, TOG.' in section
 
 
 class MethaneCardTests(TestCase):

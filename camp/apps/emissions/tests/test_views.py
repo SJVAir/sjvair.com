@@ -42,6 +42,10 @@ class ViewTestCase(TestCase):
 
 
 class HomeTests(ViewTestCase):
+    def test_home_defaults_to_pm25(self):
+        response = self.get('home')
+        assert response.context['scope'].pollutant.key == 'pm25'
+
     def test_the_stats_row_is_derived_not_counts(self):
         # The entry cards carry the counts; the stats row the total, its change, and its concentration.
         content = self.get('home').content.decode()
@@ -68,7 +72,7 @@ class HomeTests(ViewTestCase):
         fresno = Region.objects.get(type=Region.Type.COUNTY, slug='fresno')
         CountyInventory.objects.create(county=fresno, year=2024, inventory=cepam.INVENTORY,
                                        source_type='mobile', eic='723', nox=1.0)
-        response = self.get('home', params={'county': 'fresno'})
+        response = self.get('home', params={'county': 'fresno', 'pollutant': 'nox'})
         assert 'CARB estimates all sources' in response.content.decode()
 
     def test_no_context_bar_without_estimates(self):
@@ -93,7 +97,7 @@ class HomeTests(ViewTestCase):
         assert 'entry-card' in content and 'Pick your area to see its schools' in content
 
     def test_county_table_and_map(self):
-        response = self.get('home')
+        response = self.get('home', params={'pollutant': 'nox'})
         rows = response.context['county_rows']
         kern = Region.objects.get(type=Region.Type.COUNTY, slug='kern')
         fresno = Region.objects.get(type=Region.Type.COUNTY, slug='fresno')
@@ -106,7 +110,7 @@ class HomeTests(ViewTestCase):
         assert all(row['value'] == 0 and row['color'] == '#f0f0f0' for row in rows[2:])
         content = response.content.decode()
         assert f'data-county="{kern.sqid}"' in content
-        assert f'href="{kern.get_emissions_url()}">Kern</a>' in content
+        assert f'href="{kern.get_emissions_url()}?pollutant=nox">Kern</a>' in content
         assert 'class="county-map"' in content
 
     def test_county_links_keep_the_scope_but_not_the_county(self):
@@ -115,7 +119,7 @@ class HomeTests(ViewTestCase):
         assert f'href="{kern.get_emissions_url()}?year=2023">Kern</a>' in content
 
     def test_biggest_movers(self):
-        movers = self.get('home').context['movers']
+        movers = self.get('home', params={'pollutant': 'nox'}).context['movers']
         assert (movers['year_from'], movers['year_to']) == (2023, 2024)
         rising, falling = movers['groups']
         # TEST CEMENT is new to NOx in 2024 (no percentage); TEST PLANT doubled.
@@ -123,7 +127,7 @@ class HomeTests(ViewTestCase):
             (self.cement, 100, None), (self.plant, 3, 100),
         ]
         assert falling['rows'] == []
-        content = self.get('home').content.decode()
+        content = self.get('home', params={'pollutant': 'nox'}).content.decode()
         assert 'Biggest movers · 2023 to 2024' in content and 'Nothing fell.' in content
         assert '+100</td>' in content and '>new</td>' in content and '+100%' in content
 

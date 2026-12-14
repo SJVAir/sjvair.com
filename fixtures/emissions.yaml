@@ -109,6 +109,7 @@
     year: 2024
     nox: "6.0"
     pm: "1.0"
+    pm25: "0.9"
     pm10: "0.6"
 - model: emissions.emissionsrecord
   pk: 4
@@ -119,6 +120,7 @@
     year: 2024
     nox: "100.0"
     pm: "20.0"
+    pm25: "15.0"
     pm10: "15.0"
 - model: emissions.emissionsrecord
   pk: 5

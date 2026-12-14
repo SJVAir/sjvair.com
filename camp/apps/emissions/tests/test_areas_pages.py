@@ -102,7 +102,7 @@ class RegionPageTests(TestCase):
     def test_county_page_context_bar_names_its_own_county(self):
         CountyInventory.objects.create(county=self.fresno, year=2024, inventory=cepam.INVENTORY,
                                        source_type='mobile', eic='723', nox=1.0)
-        content = self.get(self.fresno, {'year': '2024', 'county': 'kern'})
+        content = self.get(self.fresno, {'year': '2024', 'county': 'kern', 'pollutant': 'nox'})
         bar = re.search(r'<div class="box emissions-context">(.*?)</div>', content, re.S).group(1)
         assert 'Fresno County' in bar and 'Kern County' not in bar
         assert 'these counties' not in bar

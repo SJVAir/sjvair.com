@@ -410,17 +410,17 @@ class AreaTabTests(DairyPageTestCase):
         assert 'data-reveal-scope' in overview[overview.index('card-header-title">Top facilities') - 200:]
 
     def test_each_tab_shows_its_own_content(self):
-        overview = self.page(self.fresno.get_emissions_url(), {'year': '2023'})
+        overview = self.page(self.fresno.get_emissions_url(), {'year': '2023', 'pollutant': 'nox'})
         # In and around (the old Community tab) closes the Overview.
         assert 'Top facilities' in overview and overview.index('Top facilities') < overview.index('id="in-and-around"')
-        facilities = self.page(self.fresno.get_emissions_tab_url('facilities'), {'year': '2023'})
+        facilities = self.page(self.fresno.get_emissions_tab_url('facilities'), {'year': '2023', 'pollutant': 'nox'})
         # The shared tab layout. Summary: stats, the filters beside the map, the largest facilities and the sectors.
         assert '<p class="heading">Facilities in 2023</p>' in facilities and 'Top facilities' not in facilities
         assert 'facility-map map-canvas' in facilities and 'class="explorer-filters box"' in facilities
         assert facilities.index('class="explorer-filters box"') < facilities.index('facility-map map-canvas') < facilities.index('Largest facilities')
         assert 'facility-table' not in facilities and 'card-header-title">By sector' in facilities
         # Table: the filters beside a sortable table with its count and CSV.
-        table = self.page(self.fresno.get_emissions_tab_url('facilities') + 'table/', {'year': '2023'})
+        table = self.page(self.fresno.get_emissions_tab_url('facilities') + 'table/', {'year': '2023', 'pollutant': 'nox'})
         assert table.index('class="explorer-filters box"') < table.index('facility-table')
         assert 'sort=-value' in table or 'sort=value' in table
         assert 'class="table-count"' in table and 'Download CSV' in table

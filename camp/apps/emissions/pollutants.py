@@ -76,7 +76,7 @@ CHRONIC = Pollutant('chronic', 'Hazard-weighted', 'Non-cancer hazard-weighted to
 WEIGHTED = [CANCER, CHRONIC]
 
 POLLUTANTS = {pollutant.key: pollutant for pollutant in CRITERIA + PRECURSORS + WEIGHTED}
-DEFAULT_CRITERIA = 'nox'
+DEFAULT_CRITERIA = 'pm25'
 DEFAULT_TOXIC = 'cancer'
 
 # The ten toxics the explorer used to store as columns, by their old picker

@@ -44,8 +44,8 @@ class PollutantTests(TestCase):
 
     def test_get_pollutant_falls_back_to_the_kind_default(self):
         assert get_pollutant('rog').key == 'rog'
-        assert get_pollutant('bogus').key == 'nox'
-        assert get_pollutant('cancer').key == 'nox'
+        assert get_pollutant('bogus').key == 'pm25'
+        assert get_pollutant('cancer').key == 'pm25'
 
 
 class ScopeTests(StatsTestCase):
@@ -53,12 +53,12 @@ class ScopeTests(StatsTestCase):
         s = scope()
         assert s.year == 2024
         assert s.county is None
-        assert s.pollutant.key == 'nox'
+        assert s.pollutant.key == 'pm25'
         assert not s.minor and not s.toxics
 
     def test_bad_values_fall_back(self):
         s = scope(year=1999, county='nowhere', pollutant='bogus')
-        assert (s.year, s.county, s.pollutant.key) == (2024, None, 'nox')
+        assert (s.year, s.county, s.pollutant.key) == (2024, None, 'pm25')
 
     def test_toxics_and_county(self):
         s = scope(toxics=1, county='fresno', minor=1)
@@ -113,12 +113,15 @@ class TotalsAndRanksTests(StatsTestCase):
     def test_county_scope(self):
         assert stats.totals(scope(county='kern'))['nox'] == 100.0
 
+    def test_pm25_totals(self):
+        assert round(float(stats.totals(scope(year=2024, pollutant='pm25'))['pm25']), 6) == 15.9
+
     def test_ranks(self):
         assert stats.ranks(scope()) == {self.cement.pk: 1, self.plant.pk: 2}
 
     def test_ties_share_a_rank(self):
         EmissionsRecord.objects.filter(facility=self.plant, year=2024).update(nox=100)
-        assert stats.ranks(scope()) == {self.cement.pk: 1, self.plant.pk: 1}
+        assert stats.ranks(scope(pollutant='nox')) == {self.cement.pk: 1, self.plant.pk: 1}
 
     def test_facility_table_filters_and_sorts(self):
         names = [r.facility.name for r in stats.facility_table(scope())]
@@ -179,7 +182,7 @@ class TotalsAndRanksTests(StatsTestCase):
 
 class BreakdownTests(StatsTestCase):
     def test_sector_breakdown(self):
-        rows = stats.sector_breakdown(scope())
+        rows = stats.sector_breakdown(scope(pollutant='nox'))
         assert rows[0]['sector'] == Facility.Sector.CEMENT_MINERALS
         assert rows[0]['value'] == 100.0
         assert round(rows[0]['share'], 3) == round(100 / 106, 3)
@@ -190,16 +193,16 @@ class BreakdownTests(StatsTestCase):
         assert {row['county'] for row in rows} == {self.fresno, self.kern}
 
     def test_county_breakdown_for_a_sector(self):
-        rows = stats.county_breakdown(scope(), sector='glass')
+        rows = stats.county_breakdown(scope(pollutant='nox'), sector='glass')
         assert [(row['county'], row['value']) for row in rows] == [(self.fresno, 6.0)]
 
     def test_by_year(self):
-        assert stats.by_year(scope()) == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 106.0}]
-        assert stats.by_year(scope(), facility=self.plant) == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 6.0}]
-        assert stats.by_year(scope(), sector='cement-minerals') == [{'year': 2024, 'value': 100.0}]
+        assert stats.by_year(scope(pollutant='nox')) == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 106.0}]
+        assert stats.by_year(scope(pollutant='nox'), facility=self.plant) == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 6.0}]
+        assert stats.by_year(scope(pollutant='nox'), sector='cement-minerals') == [{'year': 2024, 'value': 100.0}]
 
     def test_sector_trends(self):
-        trends = stats.sector_trends(scope())
+        trends = stats.sector_trends(scope(pollutant='nox'))
         assert trends['glass'] == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 6.0}]
 
     def test_by_year_and_breakdowns_for_a_weighted_measure(self):
@@ -235,7 +238,7 @@ class CountyContextTests(StatsTestCase):
         self.inventory(self.fresno, 'stationary', 0.1)
         self.inventory(self.fresno, 'mobile', 0.9)
         self.inventory(self.kern, 'stationary', 1.0)
-        context = stats.county_context(scope())
+        context = stats.county_context(scope(pollutant='nox'))
         assert round(context['total'], 6) == 2.0 * 365
         parts = {part['source_type']: part for part in context['parts']}
         assert round(parts['stationary']['tons'], 6) == round(1.1 * 365, 6)
@@ -247,7 +250,7 @@ class CountyContextTests(StatsTestCase):
     def test_county_scope_uses_that_county_only(self):
         self.inventory(self.fresno, 'stationary', 0.1)
         self.inventory(self.kern, 'stationary', 1.0)
-        assert round(stats.county_context(scope(county='kern'))['total'], 6) == 365.0
+        assert round(stats.county_context(scope(pollutant='nox', county='kern'))['total'], 6) == 365.0
 
     def test_none_for_toxics_or_missing_years(self):
         self.inventory(self.fresno, 'stationary', 0.1)
@@ -261,13 +264,13 @@ class TrendChartDataTests(StatsTestCase):
     def test_context_trend_is_the_facilities_share_by_year(self):
         for year, nox in ((2023, 1.0), (2024, 2.0)):
             CountyInventory.objects.create(county=self.fresno, year=year, inventory=cepam.INVENTORY, source_type='mobile', eic='723', nox=nox)
-        rows = stats.county_context_trend(scope(county='fresno'))
+        rows = stats.county_context_trend(scope(pollutant='nox', county='fresno'))
         assert [row['year'] for row in rows] == [2023, 2024]
         for row in rows:
             assert round(row['share'], 6) == round(row['facilities'] / row['total'], 6)
         assert round(rows[1]['total'], 6) == 2.0 * 365
         # Valley-wide (no county), toxics and ammonia: no line.
-        assert stats.county_context_trend(scope()) == []
+        assert stats.county_context_trend(scope(pollutant='nox')) == []
         assert stats.county_context_trend(scope(county='fresno', toxics=1)) == []
 
     def test_sector_stack_keeps_the_largest_then_the_rest(self):
@@ -290,6 +293,12 @@ class FacilityDetailStatsTests(StatsTestCase):
         assert (rows['nox']['sector_rank'], rows['nox']['sector_count']) == (1, 1)
         assert rows['nox']['county_share'] == 1.0
         assert rows['rog']['value'] is None
+
+    def test_null_pm25_is_unreported(self):
+        # TEST GAS STATION's 2024 record has pm25 null: it is unreported, not ranked as 0
+        rows = {row['pollutant'].key: row for row in stats.facility_ranks(self.gas, 2024)}
+        assert rows['pm25']['value'] is None
+        assert (rows['pm25']['county_rank'], rows['pm25']['sector_rank'], rows['pm25']['county_share']) == (None, None, None)
 
     def test_facility_toxics_rows(self):
         rows = stats.facility_toxics(self.plant, 2024)

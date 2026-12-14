@@ -20,7 +20,7 @@ class ListTestCase(TestCase):
         self.cement = Facility.objects.get(name='TEST CEMENT')
 
     def names(self, **kwargs):
-        return [record.facility.name for record in stats.facility_table(scope(), **kwargs)]
+        return [record.facility.name for record in stats.facility_table(scope(pollutant='nox'), **kwargs)]
 
 
 class FacilitySortTests(ListTestCase):
@@ -267,7 +267,7 @@ class FacilityListLayoutTests(ListTestCase):
     def test_valley_header_and_map(self):
         # The top-level Facilities tab: its own header (what, where, then the
         # Summary | Table | Sectors row), no area tab row, a compact facilities map.
-        content = self.client.get(reverse('emissions:facility-list')).content.decode()
+        content = self.client.get(reverse('emissions:facility-list'), {'pollutant': 'nox'}).content.decode()
         header = content[content.index('class="facilities-header"'):content.index('class="tab-stats"')]
         assert '<h1 class="mb-1">Facilities</h1>' in header and 'San Joaquin Valley' in header and 'NOx' in header
         assert 'subview-tabs' in header

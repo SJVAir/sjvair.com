@@ -112,7 +112,7 @@ class EmissionsRecordTests(TestCase):
         assert float(record.pm) == 1.0
 
     def test_pm25_fields_default_empty(self):
-        record = EmissionsRecord.objects.filter(year=2024).first()
+        record = EmissionsRecord.objects.get(pk=5)  # TEST GAS STATION 2024: no PM2.5
         assert (record.pm25, record.carb_cancer_score, record.carb_chronic_score, record.carb_acute_score) == (None, None, None, None)
         assert record.facility.pollution_map_report == ''
 
