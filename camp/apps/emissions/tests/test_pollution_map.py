@@ -256,7 +256,7 @@ class ImportCommandTests(TestCase):
 
     def test_broken_report_is_a_command_error(self):
         self.bodies = {key: BROKEN for key in self.bodies}
-        with pytest.raises(CommandError):
+        with pytest.raises(CommandError, match=r'10_SJV_SJU_1.*--facility'):
             self.run_command()
         assert not Facility.objects.exclude(pollution_map_report='').exists()
         assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
@@ -269,8 +269,10 @@ class ImportCommandTests(TestCase):
                 metadata_year=2024, point=plant.point,
             )
             self.statuses[f'10_SJV_SJU_{facid}'] = 500
+        before = stats.generation()
         with pytest.raises(CommandError, match='10 failures in a row'):
             self.run_command()
+        assert stats.generation() == before + 1
         assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
 
     def test_pinned_report_when_the_page_has_none(self):

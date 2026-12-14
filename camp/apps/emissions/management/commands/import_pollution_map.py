@@ -108,35 +108,43 @@ class Command(BaseCommand):
         counts = {'fetched': 0, 'not_found': 0, 'failed': 0, 'no_basin': 0, 'records_set': 0, 'unmatched_years': 0, 'pm_mismatch': 0}
         streak = 0
         last_start = None
-        for facility in queryset:
-            geoid = pollution_map.geoid(facility)
-            if geoid is None:
-                counts['no_basin'] += 1
-                continue
-            last_start = self.wait(pause, last_start)
-            try:
-                rows = pollution_map.fetch_facility(geoid, report)
-            except pollution_map.ReportError as error:
-                if not counts['fetched']:
-                    raise CommandError(f'{report} did not return a usable report ({error}); nothing was written')
-                counts['failed'] += 1
-                streak += 1
-                self.stderr.write(f'{geoid}: {error}')
-            except pollution_map.FetchError as error:
-                counts['failed'] += 1
-                streak += 1
-                self.stderr.write(str(error))
-            else:
-                streak = 0
-                counts['fetched'] += 1
-                if not rows:
-                    counts['not_found'] += 1
-                set_count, unmatched, mismatches = self.apply(facility, rows, report, first_year)
-                counts['records_set'] += set_count
-                counts['unmatched_years'] += unmatched
-                counts['pm_mismatch'] += mismatches
-            if streak >= MAX_CONSECUTIVE_FAILURES:
-                raise CommandError(f'{streak} failures in a row; re-run to resume')
+        try:
+            for facility in queryset:
+                geoid = pollution_map.geoid(facility)
+                if geoid is None:
+                    counts['no_basin'] += 1
+                    continue
+                last_start = self.wait(pause, last_start)
+                try:
+                    rows = pollution_map.fetch_facility(geoid, report)
+                except pollution_map.ReportError as error:
+                    if not counts['fetched']:
+                        raise CommandError(
+                            f'{report} did not return a usable report for {geoid} ({error}); nothing was written. '
+                            f'If only this facility is bad, skip it by naming others with --facility.'
+                        )
+                    counts['failed'] += 1
+                    streak += 1
+                    self.stderr.write(f'{geoid}: {error}')
+                except pollution_map.FetchError as error:
+                    counts['failed'] += 1
+                    streak += 1
+                    self.stderr.write(str(error))
+                else:
+                    streak = 0
+                    counts['fetched'] += 1
+                    if not rows:
+                        counts['not_found'] += 1
+                    set_count, unmatched, mismatches = self.apply(facility, rows, report, first_year)
+                    counts['records_set'] += set_count
+                    counts['unmatched_years'] += unmatched
+                    counts['pm_mismatch'] += mismatches
+                if streak >= MAX_CONSECUTIVE_FAILURES:
+                    raise CommandError(f'{streak} failures in a row; re-run to resume')
+        finally:
+            # Committed facility values must not hide behind cached aggregates, even when the run stops early.
+            if counts['fetched']:
+                stats.clear_caches()
 
         remaining = Facility.objects.exclude(pollution_map_report=report).count()
         agreement = {}
@@ -148,7 +156,8 @@ class Command(BaseCommand):
             agreement = {'year': year, **{name: list(value) for name, value in figures.items()}}
 
         SourceImport.objects.create(source=pollution_map.SOURCE, version=report, notes={**counts, 'report': report, 'remaining': remaining, 'agreement': agreement})
-        stats.clear_caches()
+        if not counts['fetched']:
+            stats.clear_caches()
 
         self.stdout.write(
             f'{report}: {counts["fetched"]:,} facilities fetched ({counts["not_found"]:,} not at CARB, '
