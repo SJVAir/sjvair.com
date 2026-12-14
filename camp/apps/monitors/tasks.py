@@ -3,7 +3,6 @@ import logging
 from datetime import timedelta
 
 from django.conf import settings
-from django.core.mail import mail_admins, send_mail
 from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.template.loader import render_to_string
@@ -20,6 +19,7 @@ from camp.apps.monitors.legacy_backfill import (
 )
 from camp.apps.calibrations.lookup import ChunkCalibrationLookup
 from camp.apps.entries.models.base import reuse_monitor
+from .emails import BackfillFailedEmail
 from .models import Entry, EntryBackfillJob, Monitor, PipelineBackfillJob
 
 logger = logging.getLogger(__name__)
@@ -296,24 +296,14 @@ def _fail_job(job, job_label, management_command):
 def _notify_job_failed(job, job_label, management_command):
     '''
     A job that's exhausted its consecutive-failure budget stops retrying on
-    its own -- email the site admins (settings.ADMINS) so it doesn't sit
+    its own -- email the site admins (settings.ADMIN_EMAILS) so it doesn't sit
     silently failed until someone happens to check `status`.
     '''
-    mail_admins(
-        subject=f'{job_label} failed',
-        message=(
-            f'{job_label} has failed after {job.consecutive_failures} consecutive '
-            f'stalled batches and stopped retrying.\n\n'
-            f'State: {job.state}\n'
-            f'Cursor: {job.cursor}\n'
-            f'Range: {job.range_start} - {job.range_end}\n'
-            f'Last error: {job.last_error}\n\n'
-            f'This job will not resume on its own. Check `{management_command} status` '
-            f'for details, investigate the cause, and either fix the underlying issue '
-            f'and `{management_command} start --force` a new run, or leave it as-is if '
-            f'no further action is needed.'
-        ),
-    )
+    BackfillFailedEmail(context={
+        'job': job,
+        'job_label': job_label,
+        'management_command': management_command,
+    }).send()
 
 
 def _entry_backfill_dispatch_chunk(job):

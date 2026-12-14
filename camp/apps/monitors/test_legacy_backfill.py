@@ -518,7 +518,7 @@ class BackfillLegacyEntriesTickStalenessTests(TestCase):
 
     @override_settings(
         EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
-        ADMINS=[('Test Admin', 'admin@example.com')],
+        ADMIN_EMAILS=['admin@example.com'],
     )
     def test_repeated_staleness_eventually_marks_job_failed(self):
         self.job.consecutive_failures = 4  # one below the threshold of 5
@@ -567,13 +567,40 @@ class BackfillLegacyEntriesTickStalenessTests(TestCase):
         assert self.job.cursor == self.range_end  # the unfinished chunk wasn't skipped
         assert self.job.consecutive_failures == 0
 
+    @override_settings(
+        ADMIN_EMAILS=['admin@example.com'],
+        EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+    )
+    def test_failure_notice_goes_to_admins(self):
+        self.job.consecutive_failures = 4
+        self.job.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            backfill_legacy_entries_tick()
+        self.job.refresh_from_db()
+        assert self.job.last_error
+        assert len(mail.outbox) == 1
+        message = mail.outbox[0]
+        assert message.to == ['admin@example.com']
+        assert message.subject.startswith('[SJVAir] ') and message.subject.endswith(' failed')
+        assert self.job.last_error in message.body
+        assert 'Cursor' in message.body
+        assert message.alternatives
+
+    @override_settings(ADMIN_EMAILS=[])
+    def test_failure_notice_without_admins_sends_nothing(self):
+        self.job.consecutive_failures = 4
+        self.job.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            backfill_legacy_entries_tick()
+        assert len(mail.outbox) == 0
+
     def test_mail_error_does_not_roll_back_failed_state(self):
         from unittest.mock import patch
         import pytest
 
         self.job.consecutive_failures = 4
         self.job.save()
-        with patch('camp.apps.monitors.tasks.mail_admins', side_effect=OSError('smtp down')):
+        with patch('camp.apps.monitors.emails.BackfillFailedEmail.send', side_effect=OSError('smtp down')):
             with pytest.raises(OSError):
                 with self.captureOnCommitCallbacks(execute=True):
                     backfill_legacy_entries_tick()
@@ -963,7 +990,7 @@ class ReprocessLegacyPipelineTickStalenessTests(TestCase):
 
     @override_settings(
         EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
-        ADMINS=[('Test Admin', 'admin@example.com')],
+        ADMIN_EMAILS=['admin@example.com'],
     )
     def test_repeated_staleness_eventually_marks_job_failed(self):
         self.job.consecutive_failures = 4  # one below the threshold of 5
