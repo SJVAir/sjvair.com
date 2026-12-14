@@ -1,6 +1,7 @@
 {% extends 'page.html' %}
 {% load static %}
 {% load sjvair %}
+{% load tutorials %}
 
 {% block title %}SMS Alerts | {{ block.super }}{% endblock %}
 
@@ -27,6 +28,8 @@
         </div>
     </div>
 </section>
+
+{% tutorial_video 'alerts-signup' %}
 
 <section class="section">
     <div class="container">

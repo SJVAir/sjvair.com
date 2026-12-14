@@ -1,0 +1,46 @@
+{% if video %}
+<section class="section">
+<div class="container">
+<div class="columns is-centered is-mobile">
+    <div class="column {% if video.shape == 'portrait' %}is-8-mobile is-5-tablet is-3-desktop{% else %}is-12-tablet is-8-desktop{% endif %}">
+        <figure class="tutorial-video is-{{ video.shape }}" data-tutorial-video>
+            <video controls preload="none" playsinline{% if chosen.poster %} poster="{{ chosen.poster }}"{% endif %} src="{{ chosen.mp4 }}" style="width: 100%; height: auto;">
+            </video>
+            {% if video.title %}<figcaption class="has-text-centered mt-2">{{ video.title }}</figcaption>{% endif %}
+            {% if switch %}
+            <div class="buttons is-centered are-small mt-2">
+                {% for item in switch %}
+                <button type="button" class="button{% if item.active %} is-link{% endif %}" lang="{{ item.language }}" data-src="{{ item.mp4 }}" data-poster="{{ item.poster }}" aria-pressed="{% if item.active %}true{% else %}false{% endif %}">{{ item.label }}</button>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </figure>
+    </div>
+</div>
+</div>
+</section>
+{% if switch %}
+<script>
+(function () {
+    if (window.__tutorialVideoSwitch) return;
+    window.__tutorialVideoSwitch = true;
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest('[data-tutorial-video] button[data-src]');
+        if (!button || button.getAttribute('aria-pressed') === 'true') return;
+        var figure = button.closest('[data-tutorial-video]');
+        var video = figure.querySelector('video');
+        video.pause();
+        video.src = button.dataset.src;
+        if (button.dataset.poster) video.poster = button.dataset.poster;
+        else video.removeAttribute('poster');
+        video.load();
+        figure.querySelectorAll('button[data-src]').forEach(function (other) {
+            var pressed = other === button;
+            other.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+            other.classList.toggle('is-link', pressed);
+        });
+    });
+})();
+</script>
+{% endif %}
+{% endif %}

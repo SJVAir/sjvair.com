@@ -9,6 +9,7 @@ from twilio.base.exceptions import TwilioRestException
 from django_huey import db_task
 
 from camp.apps.accounts import sms_keywords
+from camp.apps.tutorials.mode import tutorial_mode_active
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,9 @@ def handle_opted_out_number(phone_number):
 
 @db_task(priority=100)
 def send_sms_message(phone_number, message):
+    if tutorial_mode_active():
+        logger.info('Tutorial mode, SMS not sent to ...%s: %s', str(phone_number)[-4:], message)
+        return None
     twilio_client = twilio.rest.Client(
         settings.TWILIO_ACCOUNT_SID,
         settings.TWILIO_AUTH_TOKEN

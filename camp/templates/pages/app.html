@@ -1,6 +1,7 @@
 {% extends 'page.html' %}
 {% load static %}
 {% load sjvair %}
+{% load tutorials %}
 
 {% block title %}Get the SJVAir App! | {{ block.super }}{% endblock %}
 
@@ -43,6 +44,8 @@
         </div>
     </div>
 </section>
+
+{% tutorial_video 'map-basics' %}
 
 <section class="section has-background-light">
     <div class="container">
