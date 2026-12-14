@@ -121,6 +121,7 @@ Bulma messages, and a long list folds into headlines that open
 <table class="table is-narrow is-fullwidth about-table">
     <thead><tr><th>Pollutant</th><th>What it is</th><th>Unit</th></tr></thead>
     <tbody>
+        <tr><td><strong>PM2.5</strong></td><td>Fine particles 2.5 microns across and smaller; CARB's estimate for each facility, from its total PM</td><td>tons/year</td></tr>
         <tr><td><strong>NOx</strong></td><td>Nitrogen oxides; with ROG, forms ozone and fine particles</td><td>tons/year</td></tr>
         <tr><td><strong>ROG</strong></td><td>Reactive organic gases; with NOx, forms ozone and fine particles</td><td>tons/year</td></tr>
         <tr><td><strong>Total PM</strong></td><td>All particulate matter</td><td>tons/year</td></tr>
@@ -131,7 +132,7 @@ Bulma messages, and a long list folds into headlines that open
     </tbody>
 </table>
 </div>
-<p>CARB's facility inventory doesn't report PM2.5 by facility, so the explorer shows Total PM and PM10 instead.</p>
+<p>Facilities report total PM, not PM2.5. The explorer's PM2.5 is CARB's estimate from its Pollution Mapping Tool, which splits each facility's total PM by the particle sizes typical of its kinds of sources.</p>
 </section>
 
 <section class="about-section" id="weighted-toxics">

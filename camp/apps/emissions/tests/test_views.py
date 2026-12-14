@@ -286,6 +286,11 @@ class SectorTests(ViewTestCase):
 
 
 class AboutTests(ViewTestCase):
+    def test_about_explains_pm25(self):
+        html = self.client.get(reverse('emissions:about')).content.decode()
+        assert "CARB's estimate for each facility, from its total PM" in html
+        assert "doesn't report PM2.5 by facility" not in html
+
     def test_about(self):
         content = self.get('about').content.decode()
         assert 'Total PM' in content
