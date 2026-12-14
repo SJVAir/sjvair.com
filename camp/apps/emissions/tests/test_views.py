@@ -298,6 +298,7 @@ class AboutTests(ViewTestCase):
         assert 'id="carb-estimates"' in content
         assert 'id="minor-sources"' in content
         assert 'id="weighted-toxics"' in content and 'Consolidated Table' in content
+        assert 'acute reference exposure levels' in content
 
 
 class MapTests(ViewTestCase):
@@ -444,6 +445,8 @@ class ToxicsPagesTests(ViewTestCase):
     def test_picker_lists_weighted_measures_then_toxics(self):
         content = self.get('home', params={'toxics': 1}).content.decode()
         assert content.index('pollutant=chronic') < content.index('pollutant=diesel-pm') < content.index('pollutant=benzene')
+        assert content.index('pollutant=chronic') < content.index('pollutant=acute') < content.index('pollutant=diesel-pm')
+        assert content.index('pollutant=acute') < content.index('dropdown-divider', content.index('pollutant=acute')) < content.index('pollutant=diesel-pm')
         assert 'pollutant=ammonia' not in content
         assert '<span class="explorer-scope-label">Cancer-weighted</span>' in content
 

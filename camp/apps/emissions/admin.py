@@ -105,7 +105,7 @@ class ToxicEmissionInline(admin.TabularInline):
 
 @admin.register(ToxicPollutant)
 class ToxicPollutantAdmin(ReadOnlyAdminMixin, base_admin.ModelAdmin):
-    list_display = ['name', 'carb_id', 'cas_number', 'kind', 'iur', 'chronic_rel', 'acute_rel', 'mwaf', 'weighted', 'cancer_weight', 'chronic_weight', 'health_values_date']
+    list_display = ['name', 'carb_id', 'cas_number', 'kind', 'iur', 'chronic_rel', 'acute_rel', 'mwaf', 'weighted', 'cancer_weight', 'chronic_weight', 'acute_weight', 'health_values_date']
     list_filter = ['kind', 'weighted']
     search_fields = ['name', 'carb_id', 'cas_number', 'slug']
 

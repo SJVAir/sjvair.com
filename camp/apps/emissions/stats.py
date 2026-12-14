@@ -5,7 +5,7 @@ About 6,500 facilities x 15 years, so everything is computed per request from
 EmissionsRecord and ToxicEmission and cached per scope for a day; no rollup
 tables. Values are tons/yr (CEIDARS) for criteria pollutants, tons/yr for
 ammonia (a precursor, from ToxicEmission pounds ÷ 2,000), lbs/yr for one
-toxic, and a share of the Valley total for the two weighted measures;
+toxic, and a share of the Valley total for the weighted measures;
 Pollutant.display() is a passthrough that exists so callers don't need to
 care which.
 """
@@ -240,7 +240,7 @@ class Scope:
 def resolve_toxic(key):
     """
     The toxics picker's Pollutant for `key`: a weighted measure ('cancer',
-    'chronic'), a ToxicPollutant slug, or one of the ten old column keys
+    'chronic', 'acute'), a ToxicPollutant slug, or one of the ten old column keys
     (LEGACY_TOXIC_KEYS); the default when unknown. Precursors (ammonia)
     aren't toxics and never resolve here.
     """
@@ -289,7 +289,7 @@ def resolve_scope(params):
 
 def toxic_options(year):
     """
-    The toxics picker: the two weighted measures, then every toxic with any
+    The toxics picker: the weighted measures, then every toxic with any
     Valley pounds in `year`, by its share of the cancer-weighted total (then
     name). Precursors are left out.
     """

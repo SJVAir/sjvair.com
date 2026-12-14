@@ -37,6 +37,11 @@ class PollutantTests(TestCase):
         assert POLLUTANTS['chronic'].weighted and not POLLUTANTS['nox'].weighted
         assert POLLUTANTS['pm'].label == 'Total PM'
 
+    def test_acute(self):
+        assert POLLUTANTS['acute'].weight_field == 'acute_weight'
+        assert POLLUTANTS['acute'].unit == 'share' and POLLUTANTS['acute'].toxic
+        assert stats.resolve_toxic('acute').key == 'acute'
+
     def test_pm25(self):
         pm25 = POLLUTANTS['pm25']
         assert (pm25.label, pm25.unit) == ('PM2.5', 'tons')
@@ -93,8 +98,8 @@ class ToxicResolutionTests(StatsTestCase):
 
     def test_toxic_options_order_and_precursor_exclusion(self):
         keys = [p.key for p in stats.toxic_options(2024)]
-        assert keys == ['cancer', 'chronic', 'diesel-pm', 'benzene', 'isopropyl-alcohol']
-        assert [p.key for p in stats.toxic_options(2023)] == ['cancer', 'chronic', 'benzene']
+        assert keys == ['cancer', 'chronic', 'acute', 'diesel-pm', 'benzene', 'isopropyl-alcohol']
+        assert [p.key for p in stats.toxic_options(2023)] == ['cancer', 'chronic', 'acute', 'benzene']
 
     def test_query_drops_the_toxics_default(self):
         assert scope(toxics=1).query() == '?toxics=1'
@@ -163,6 +168,11 @@ class TotalsAndRanksTests(StatsTestCase):
         shares = dict(stats.values(scope(toxics=1, pollutant='chronic', minor=1)))
         total = 2.0 * 0.005706666666666667 + 10 * 0.003424 + 0.5 * 0.005706666666666667
         assert abs(shares[self.cement.pk] - 0.03424 / total) < 1e-9
+
+    def test_acute_measure(self):
+        shares = dict(stats.values(scope(toxics=1, pollutant='acute', minor=1)))
+        assert shares[self.plant.pk] > 0
+        assert abs(sum(v for v in shares.values() if v) - 1.0) < 1e-9
 
     def test_precursor_is_not_a_toxic(self):
         # Ammonia has weights 0 and kind precursor: 100 lbs of it move nothing.
