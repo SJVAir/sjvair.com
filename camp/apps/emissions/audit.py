@@ -13,6 +13,7 @@ from django.db.models import Count
 from django.utils import timezone
 
 from camp.apps.emissions import cepam, locations
+from camp.apps.emissions.importers import pollution_map as pollution_map_importer
 from camp.apps.emissions.models import (
     AirComplianceFacility, CountyInventory, CountyNEI, Dairy, DairyHerd, DigesterGrant, EmissionsRecord, Facility,
     GHGReport, MethanePlume, MethaneSource, SourceImport, ToxicEmission, ToxicPollutant, Well,
@@ -26,6 +27,11 @@ CEPAM_YEARS = range(2018, 2025)
 GHGRP_YEARS = range(2018, 2024)  # GHGRP's newest published year is 2023.
 MRR_YEARS = (2024,)  # The workbook importers/mrr.py downloads.
 NEI_YEARS = (2023,)  # The release importers/nei.py downloads.
+
+# CARB's cancer/chronic/acute scores against our weighted toxics: below this
+# Spearman rho, over at least this many facilities, our weights are suspect.
+RANK_AGREEMENT_FLOOR = 0.7
+RANK_AGREEMENT_MIN_PAIRS = 10
 
 # The scheduled imports (tasks.py) and how old their newest run can be before
 # it's flagged: twice the schedule, so one missed run doesn't cry wolf.
@@ -111,6 +117,46 @@ def points_to_clear():
             if not locations.is_geocodable(facility.address)
         )
     return cleared
+
+
+def pollution_map():
+    """import_pollution_map has fetched every facility for the newest stamp's report (it resumes where it stopped)."""
+    command = 'import_pollution_map'
+    fix = 'python manage.py import_pollution_map'
+    stamp = _stamp(pollution_map_importer.SOURCE)
+    report = ((stamp.notes or {}).get('report') or stamp.version) if stamp else pollution_map_importer.PINNED_REPORT
+    total = Facility.objects.count()
+    done = Facility.objects.filter(pollution_map_report=report).count()
+    found = f'{done:,}/{total:,} facilities fetched for {report}; {_stamped(stamp)}'
+    if not done:
+        return Step(command, MISSING, found, fix)
+    if done < total:
+        return Step(command, PARTIAL, found, fix, notes=[f'{total - done:,} facilities left; re-run to resume'])
+    return Step(command, OK, found)
+
+
+def _figure(rho):
+    return 'n/a' if rho is None else f'{rho:.2f}'
+
+
+def pollution_map_year(year):
+    """The year's PM2.5 coverage by county, and how well CARB's own scores rank facilities like our toxic weights do."""
+    counts = _by_county(EmissionsRecord.objects.filter(year=year, pm25__isnull=False), 'facility__county')
+    step = _county_step(f'  PM2.5 {year}', counts, 'records with PM2.5', 'python manage.py import_pollution_map')
+    if step.status == MISSING:
+        return step
+    agreement = pollution_map_importer.year_agreement(year)
+    step.notes.append('rank agreement with CARB: ' + ', '.join(
+        f'{name} {_figure(rho)} over {n:,}' for name, (rho, n) in agreement.items()
+    ))
+    for name, column in (('cancer', 'CANC_SCORE'), ('chronic', 'CHRON_SCORE'), ('acute', 'ACUTE_SCORE')):
+        rho, n = agreement[name]
+        if rho is not None and n >= RANK_AGREEMENT_MIN_PAIRS and rho < RANK_AGREEMENT_FLOOR:
+            step.notes.append(
+                f"CARB's {column} ranks facilities unlike our {name} weights ({rho:.2f} < {RANK_AGREEMENT_FLOOR}): check ToxicPollutant.set_weights"
+            )
+            step.status = PARTIAL
+    return step
 
 
 def _scheduled(command, source, found, fix):
@@ -201,13 +247,16 @@ def nei(year):
 def audit():
     """
     Every import step, in the deploy notes' order: dyno A (health values,
-    CEIDARS by year with its toxics crawl, the point cleanup, ICIS-Air,
+    CEIDARS by year with its toxics crawl, the point cleanup, the pollution
+    map's PM2.5 and its by-year coverage, ICIS-Air,
     GHGRP, MRR), then dyno B (CEPAM, CADD, DDRDP, wells, Carbon Mapper, NEI).
     """
     steps = [health_values()]
     for year in sorted(CEIDARS_YEARS, reverse=True):
         steps += [ceidars(year), ceidars_toxics(year)]
-    steps += [facility_points(), icis_air()]
+    steps += [facility_points(), pollution_map()]
+    steps += [pollution_map_year(year) for year in sorted(CEIDARS_YEARS, reverse=True)]
+    steps += [icis_air()]
     steps += [ghg(GHGReport.Program.GHGRP, year) for year in GHGRP_YEARS]
     steps += [ghg(GHGReport.Program.MRR, year) for year in MRR_YEARS]
     steps += [cepam_year(year) for year in CEPAM_YEARS]

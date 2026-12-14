@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import patch
 from io import StringIO
 
 from django.core.management import call_command
@@ -9,6 +10,7 @@ from django.utils import timezone
 import pytest
 
 from camp.apps.emissions import audit
+from camp.apps.emissions.importers import pollution_map
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport, Well
 from camp.apps.emissions.tests.test_wells import make_well
 from camp.apps.regions.models import Region
@@ -27,6 +29,34 @@ class AuditTests(TestCase):
         assert commands.index('import_ceidars --year 2024') < commands.index('clean_facility_points') < commands.index('import_icis_air')
         assert commands.index('import_mrr --year 2024 --url') < commands.index('import_cepam --year 2018') < commands.index('import_cadd --url')
         assert commands[-1] == 'import_nei --year 2023'
+
+    def test_pollution_map_partial_until_every_facility_is_fetched(self):
+        SourceImport.objects.create(source='pollution-map', version='a24_cei_facems_geoid', notes={'report': 'a24_cei_facems_geoid'})
+        Facility.objects.filter(pk=1).update(pollution_map_report='a24_cei_facems_geoid')
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.PARTIAL and any('2 facilities left' in note for note in step.notes)
+
+    def test_pollution_map_missing_without_any_fetch(self):
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.MISSING and 'a24_cei_facems_geoid' in step.found
+
+    def test_pollution_map_year_reports_rank_agreement(self):
+        EmissionsRecord.objects.filter(year=2024).update(pm25=1)
+        with patch.object(pollution_map, 'year_agreement', return_value={'cancer': (0.84, 512), 'chronic': (0.79, 300), 'acute': (0.61, 5)}):
+            step = self.steps()['  PM2.5 2024']
+        assert any('cancer 0.84 over 512' in note for note in step.notes)
+        assert not any('ACUTE_SCORE' in note for note in step.notes)  # 5 pairs: no verdict
+
+    def test_low_rank_agreement_is_partial(self):
+        EmissionsRecord.objects.filter(year=2024).update(pm25=1)
+        with patch.object(pollution_map, 'year_agreement', return_value={'cancer': (0.42, 512), 'chronic': (0.9, 300), 'acute': (None, 0)}):
+            step = self.steps()['  PM2.5 2024']
+        assert step.status == audit.PARTIAL and any('0.42 < 0.7' in note for note in step.notes)
+        assert any('acute n/a over 0' in note for note in step.notes)
+
+    def test_pollution_map_comes_after_the_point_cleanup(self):
+        commands = [step.command for step in audit.audit()]
+        assert commands.index('clean_facility_points') < commands.index('import_pollution_map') < commands.index('  PM2.5 2024') < commands.index('import_icis_air')
 
     def test_a_year_with_some_counties_is_partial(self):
         # The fixture's facilities sit in Fresno and Kern only.
