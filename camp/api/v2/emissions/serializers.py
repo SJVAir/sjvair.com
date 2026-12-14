@@ -3,7 +3,7 @@ from resticus import serializers
 
 class EmissionsSerializer(serializers.Serializer):
     fields = (
-        'year', 'tog', 'rog', 'co', 'nox', 'sox', 'pm', 'pm10',
+        'year', 'tog', 'rog', 'co', 'nox', 'sox', 'pm', 'pm10', 'pm25',
         'total_score', 'hra', 'chindex', 'ahindex',
     )
 

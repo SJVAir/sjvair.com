@@ -52,7 +52,7 @@ class FacilityListTests(TestCase):
         row = response.json()['data'][0]
         assert row['air_district'] == 'San Joaquin Valley APCD'
         assert row['emissions']['pm'] is not None
-        assert 'pm25' not in row['emissions']
+        assert row['emissions']['pm25'] is None
 
     def test_excludes_facilities_without_a_point(self):
         Facility.objects.filter(name='TEST PLANT').update(point=None)

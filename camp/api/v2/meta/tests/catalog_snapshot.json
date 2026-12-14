@@ -814,6 +814,22 @@
       "precision": 1,
       "y_min": 0
      },
+     "id": "facility-pm25",
+     "kind": "other",
+     "label": "PM2.5 (facilities)",
+     "resolutions": [
+      "year"
+     ],
+     "retired": null,
+     "units": "tons/yr"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": "bar",
+      "precision": 1,
+      "y_min": 0
+     },
      "id": "facility-nox",
      "kind": "other",
      "label": "NOx (facilities)",

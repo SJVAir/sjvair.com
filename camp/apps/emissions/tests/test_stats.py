@@ -5,7 +5,7 @@ from django.test import SimpleTestCase, TestCase
 
 from camp.apps.emissions import cepam, stats
 from camp.apps.emissions.models import CountyInventory, EmissionsRecord, Facility, ToxicPollutant
-from camp.apps.emissions.pollutants import NH3, POLLUTANTS, PRECURSORS, get_pollutant
+from camp.apps.emissions.pollutants import CRITERIA, NH3, POLLUTANTS, PRECURSORS, get_pollutant
 from camp.apps.regions.models import Region
 
 
@@ -36,7 +36,11 @@ class PollutantTests(TestCase):
         assert POLLUTANTS['cancer'].unit == 'share' and POLLUTANTS['cancer'].unit_label == 'share of Valley total'
         assert POLLUTANTS['chronic'].weighted and not POLLUTANTS['nox'].weighted
         assert POLLUTANTS['pm'].label == 'Total PM'
-        assert 'pm25' not in POLLUTANTS
+
+    def test_pm25(self):
+        pm25 = POLLUTANTS['pm25']
+        assert (pm25.label, pm25.unit) == ('PM2.5', 'tons')
+        assert CRITERIA[0] is pm25
 
     def test_get_pollutant_falls_back_to_the_kind_default(self):
         assert get_pollutant('rog').key == 'rog'
@@ -351,7 +355,7 @@ class PrecursorTests(StatsTestCase):
 
     def test_facility_ranks_append_an_ammonia_row(self):
         rows = stats.facility_ranks(self.plant, 2024)
-        assert [row['pollutant'].key for row in rows] == ['nox', 'rog', 'pm', 'pm10', 'sox', 'co', 'tog', 'nh3']
+        assert [row['pollutant'].key for row in rows] == ['pm25', 'nox', 'rog', 'pm', 'pm10', 'sox', 'co', 'tog', 'nh3']
         nh3 = rows[-1]
         assert nh3['value'] == 0.05 and (nh3['county_rank'], nh3['county_count']) == (1, 1)
         assert (nh3['sector_rank'], nh3['sector_count']) == (1, 1) and nh3['county_share'] == 1.0

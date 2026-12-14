@@ -110,7 +110,11 @@ class EmissionsRecordTests(TestCase):
     def test_total_pm_field(self):
         record = EmissionsRecord.objects.get(pk=3)
         assert float(record.pm) == 1.0
-        assert not hasattr(record, 'pm25')
+
+    def test_pm25_fields_default_empty(self):
+        record = EmissionsRecord.objects.filter(year=2024).first()
+        assert (record.pm25, record.carb_cancer_score, record.carb_chronic_score, record.carb_acute_score) == (None, None, None, None)
+        assert record.facility.pollution_map_report == ''
 
     def test_one_record_per_facility_year(self):
         with pytest.raises(IntegrityError):

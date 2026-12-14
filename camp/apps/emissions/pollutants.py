@@ -47,7 +47,10 @@ class Pollutant:
         return None if value is None else float(value)
 
 
+PM25 = Pollutant('pm25', 'PM2.5', 'Fine particulate matter under 2.5 microns')
+
 CRITERIA = [
+    PM25,
     Pollutant('nox', 'NOx', 'Nitrogen oxides'),
     Pollutant('rog', 'ROG', 'Reactive organic gases'),
     Pollutant('pm', 'Total PM', 'Total particulate matter'),

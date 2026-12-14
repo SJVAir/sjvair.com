@@ -240,7 +240,7 @@ class FacilityAmmoniaRowTests(TestCase):
         section = content[content.index('Emissions in 2024'):]
         table = section[:section.index('</table>')]
         assert 'Ammonia' not in table
-        assert 'Not reported in 2024: ROG, SOx, CO, TOG.' in section
+        assert 'Not reported in 2024: PM2.5, ROG, SOx, CO, TOG.' in section
 
 
 class MethaneCardTests(TestCase):
