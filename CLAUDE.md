@@ -78,7 +78,13 @@ California Healthy Places Index 3.0 (PHASoCal), per census tract, in `camp.apps.
 Import with `docker compose run --rm web python manage.py import_hpi --dry-run`, then without; it is idempotent
 (2010 from the original file, 2020 from HPI's crosswalk). API: `/api/2.0/hpi/3.0/` and
 `/api/2.0/hpi/3.0/<tract>/`, both with `?year=` (2010 or 2020, default 2020). Percentiles are 0-1 and higher means
-healthier, the opposite of CES. No catalog entry yet.
+healthier, the opposite of CES.
+Catalog dataset `hpi` with 43 `hpi-*` entry types (ids are permanent). `camp/apps/hpi/fields.py` is the one place
+to change a field's label, texts, units or link. `GET /api/2.0/hpi/3.0/meta/` returns fields, groups, texts,
+attribution and scales keyed by entry type. `GET /api/2.0/hpi/3.0/values/?field=` returns that field for every
+2020 tract, unpaginated. Meta also carries `texts.no_score_label` ("No HPI score") and a top-level `outline`
+scale (one level, the least healthy 25% of tracts, drawn as an outline) for the dashboard's Map. List, detail and values rows carry a `name` (from the Region's `namelsad` plus county;
+falls back to the tract name template).
 
 ## SJVAPCD Forecast Setup
 
@@ -281,8 +287,8 @@ zones are missing there; see SJVAPCD Forecast Setup).
   when `daily_statistic` is set, else `null`) and `period_statistic_label` its display text
   (`camp/apps/entries/levels.py`; "Average of daily highest 1-hour averages", "Average of daily
   highest 8-hour averages", "Average of 24-hour averages"; `null` otherwise).
-- **Domain meta endpoints** (each a catalog `meta_url`): `calheatscore/meta/`, `hms/meta/` and
-  `forecasts/meta/` return scales keyed by catalog entry-type id (forecasts also lists the
+- **Domain meta endpoints** (each a catalog `meta_url`): `calheatscore/meta/`, `hms/meta/`,
+  `hpi/3.0/meta/` and `forecasts/meta/` return scales keyed by catalog entry-type id (forecasts also lists the
   zones with their regions). `monitors/weather/meta/` returns weather `scales` keyed by entry-type id
   from `camp/apps/monitors/cimis/scales.py` (temperature, humidity, dewpoint, windspeed and
   precipitation, the last a day's total), plus `notes.siting`; it is the catalog's weather `meta_url`.

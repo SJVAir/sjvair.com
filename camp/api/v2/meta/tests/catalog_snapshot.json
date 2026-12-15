@@ -805,6 +805,624 @@
    "source": "OEHHA CalEnviroScreen"
   },
   {
+   "description": "Community conditions linked to life expectancy, ranked for every California census tract.",
+   "entry_types": [
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-score",
+     "kind": "other",
+     "label": "Healthy Places Index score",
+     "resolutions": [],
+     "retired": null,
+     "units": "score"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 1,
+      "y_min": null
+     },
+     "id": "hpi-life-expectancy",
+     "kind": "other",
+     "label": "Life expectancy at birth",
+     "resolutions": [],
+     "retired": null,
+     "units": "years"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-economic",
+     "kind": "other",
+     "label": "Economic",
+     "resolutions": [],
+     "retired": null,
+     "units": "score"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-education",
+     "kind": "other",
+     "label": "Education",
+     "resolutions": [],
+     "retired": null,
+     "units": "score"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-social",
+     "kind": "other",
+     "label": "Social",
+     "resolutions": [],
+     "retired": null,
+     "units": "score"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-transportation",
+     "kind": "other",
+     "label": "Transportation",
+     "resolutions": [],
+     "retired": null,
+     "units": "score"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-housing",
+     "kind": "other",
+     "label": "Housing",
+     "resolutions": [],
+     "retired": null,
+     "units": "score"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-healthcare-access",
+     "kind": "other",
+     "label": "Healthcare access",
+     "resolutions": [],
+     "retired": null,
+     "units": "score"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-clean-environment",
+     "kind": "other",
+     "label": "Clean environment",
+     "resolutions": [],
+     "retired": null,
+     "units": "score"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-neighborhood",
+     "kind": "other",
+     "label": "Neighborhood",
+     "resolutions": [],
+     "retired": null,
+     "units": "score"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-above-poverty",
+     "kind": "other",
+     "label": "Above poverty",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-employed",
+     "kind": "other",
+     "label": "Employed",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-per-capita-income",
+     "kind": "other",
+     "label": "Income per person",
+     "resolutions": [],
+     "retired": null,
+     "units": "USD"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-bachelors-education",
+     "kind": "other",
+     "label": "Bachelor's degree or higher",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-high-school-enrollment",
+     "kind": "other",
+     "label": "High school enrollment",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-preschool-enrollment",
+     "kind": "other",
+     "label": "Preschool enrollment",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-voting",
+     "kind": "other",
+     "label": "Voting",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-census-response",
+     "kind": "other",
+     "label": "Census response",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-automobile-access",
+     "kind": "other",
+     "label": "Car access",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-active-commuting",
+     "kind": "other",
+     "label": "Walking, biking or transit to work",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-homeownership",
+     "kind": "other",
+     "label": "Homeownership",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-housing-habitability",
+     "kind": "other",
+     "label": "Complete kitchens and plumbing",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-uncrowded-housing",
+     "kind": "other",
+     "label": "Uncrowded housing",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-homeowner-cost-burden",
+     "kind": "other",
+     "label": "Low-income homeowners with severe housing costs",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-renter-cost-burden",
+     "kind": "other",
+     "label": "Low-income renters with severe housing costs",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-insured-adults",
+     "kind": "other",
+     "label": "Adults with health insurance",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 1,
+      "y_min": null
+     },
+     "id": "hpi-pm25",
+     "kind": "other",
+     "label": "Fine particles (PM2.5)",
+     "resolutions": [],
+     "retired": null,
+     "units": "µg/m³"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 3,
+      "y_min": null
+     },
+     "id": "hpi-ozone",
+     "kind": "other",
+     "label": "Ozone",
+     "resolutions": [],
+     "retired": null,
+     "units": "ppm"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 2,
+      "y_min": null
+     },
+     "id": "hpi-diesel-pm",
+     "kind": "other",
+     "label": "Diesel particulate matter",
+     "resolutions": [],
+     "retired": null,
+     "units": "tons/year"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-drinking-water",
+     "kind": "other",
+     "label": "Drinking water contaminants",
+     "resolutions": [],
+     "retired": null,
+     "units": "index"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-park-access",
+     "kind": "other",
+     "label": "Park access",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-tree-canopy",
+     "kind": "other",
+     "label": "Tree canopy",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 1,
+      "y_min": null
+     },
+     "id": "hpi-retail-density",
+     "kind": "other",
+     "label": "Shops and services nearby",
+     "resolutions": [],
+     "retired": null,
+     "units": "jobs per acre"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-population",
+     "kind": "other",
+     "label": "Population",
+     "resolutions": [],
+     "retired": null,
+     "units": "people"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-group-quarters",
+     "kind": "other",
+     "label": "Living in group quarters",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-hispanic-latino",
+     "kind": "other",
+     "label": "Hispanic or Latino",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-white",
+     "kind": "other",
+     "label": "White",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-black",
+     "kind": "other",
+     "label": "Black",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-asian",
+     "kind": "other",
+     "label": "Asian",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-multiracial",
+     "kind": "other",
+     "label": "Two or more races",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-american-indian",
+     "kind": "other",
+     "label": "American Indian and Alaska Native",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-pacific-islander",
+     "kind": "other",
+     "label": "Pacific Islander",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    },
+    {
+     "aggregate": null,
+     "display": {
+      "chart": null,
+      "precision": 0,
+      "y_min": null
+     },
+     "id": "hpi-other-race",
+     "kind": "other",
+     "label": "Another race",
+     "resolutions": [],
+     "retired": null,
+     "units": "%"
+    }
+   ],
+   "geographies": [
+    "tract"
+   ],
+   "id": "hpi",
+   "label": "Healthy Places Index",
+   "license": "Noncommercial use only, with attribution to the Public Health Alliance of Southern California",
+   "meta_url": "/api/2.0/hpi/3.0/meta/",
+   "monitor_types": null,
+   "places_url": "",
+   "retired": null,
+   "source": "Public Health Alliance of Southern California, California Healthy Places Index 3.0"
+  },
+  {
    "description": "Annual facility emissions of criteria pollutants and ammonia, and satellite-detected methane source rates.",
    "entry_types": [
     {
