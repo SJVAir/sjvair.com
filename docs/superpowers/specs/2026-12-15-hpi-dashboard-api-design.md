@@ -253,30 +253,33 @@ translations, so a server-side cache (if any) keys on language.
   ],
   "fields": {"hpi-pm25": {"role": "indicator", "group": "clean-environment", "format": "number",
              "precision": 1, "percentile": true, "healthier": "lower", "source": "CalEPA, 2015–2017",
-             "summary": "…", "description": "…", "link": "https://…", "scale": "hpi-percentile"}},
+             "summary": "…", "description": "…", "link": "https://…"}},
   "texts": {"percentile": "…", "quartile": {"1": "…"}, "not_scored": "…", "not_covered": "…",
             "no_value": "…", "estimates": "…"},
-  "scales": {"hpi-percentile": {"…Scale…"}, "hpi-share": {"…"}, "hpi-population": {"…"}}
+  "scales": {"hpi-score": {"…Scale, id hpi-score…"}, "hpi-pm25": {"…"}, "…one per entry type…": {}}
 }}
 ```
 
 `fields` covers every entry type; `role` is `overall`, `policy-area`, `indicator` or `context`.
-`scale` names the scale a Map shades the field with: `hpi-percentile` for every field with a
-percentile (shaded by percentile), `hpi-share` for percent context fields, `hpi-population` for
-population. `{date}` in the citation is filled by the client (the CSV's download date).
+`scales` is keyed by entry-type id, as `hms/meta/` and `calheatscore/meta/` are (the server's rule:
+scale ids are catalog entry-type ids), one scale per field: the one a Map shades it with. A field
+with a percentile is shaded by its percentile; a context field by its value. `{date}` in the citation is filled by the client (the CSV's download date).
 
 ### Scales (`camp/apps/hpi/scales.py`, the shared Scale shape; level keys permanent)
 
-- **`hpi-percentile`** ("Healthy Places Index rank", units "percentile", kind `range`, source
+Three templates; each field's scale is its template with `id` = the entry type and `label` = the
+field's label (so `test_domain_scale_labels_match_catalog`'s rule holds).
+
+- **Percentile** (every field with a percentile; units "percentile", kind `range`, source
   PHASoCal, `tier` `null` throughout: no severity). Five levels on the 0–1 percentile, half-open:
   `0-20` "Healthier than 0–20% of California tracts", `20-40`, `40-60`, `60-80`, `80-100`
   (top `max` null). Colours, light to dark as conditions get healthier, from ColorBrewer's
   colour-blind-safe sequential YlGnBu: `#ffffcc`, `#a1dab4`, `#41b6c4`, `#2c7fb8`, `#253494`. Not
   the AQI colours. Quintiles, not quartiles: half the Valley's tracts are in quartile 1, so
   quartiles would shade it nearly one colour.
-- **`hpi-share`** ("Share of residents", units "%", on 0–1 values): `0-20` … `80-100`, ColorBrewer
+- **Share** (the percent context fields; units "%", on 0–1 values): `0-20` … `80-100`, ColorBrewer
   Purples `#f2f0f7`, `#cbc9e2`, `#9e9ac8`, `#756bb1`, `#54278f`. Neutral: no healthier direction.
-- **`hpi-population`** ("Population", units "people"): `0-2500`, `2500-4000`, `4000-5500`,
+- **Population** (`hpi-population`; units "people"): `0-2500`, `2500-4000`, `4000-5500`,
   `5500-7000`, `7000+` (2020 Valley tracts: median 4,254, max 12,940), the same Purples.
 
 ## 3. `GET /api/2.0/hpi/3.0/values/?field=<entry type>`
@@ -308,7 +311,7 @@ Every 2020 `HPI3` row's value and percentile for one field, unpaginated, ordered
 
 `name`: the tract's `metadata.namelsad` ("Census Tract 1") + ", " + its county's name ("Fresno
 County"), the county found by `metadata.countyfp` among county regions; `namelsad` alone if the
-county isn't found. Added to the list, detail and values rows (`"name"` key in each tract object),
+county isn't found; the region's `name` if `namelsad` is missing. Added to the list, detail and values rows (`"name"` key in each tract object),
 without an extra query per row (prefetch or one county map per request). The values endpoint's
 cache covers it. The general `regions/meta/` `name_template` doesn't change (the user,
 2026-12-15).
