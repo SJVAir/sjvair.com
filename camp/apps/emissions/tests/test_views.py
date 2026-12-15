@@ -290,6 +290,7 @@ class AboutTests(ViewTestCase):
         html = self.client.get(reverse('emissions:about')).content.decode()
         assert "CARB's estimate for each facility, from its total PM" in html
         assert "doesn't report PM2.5 by facility" not in html
+        assert 'rounds these estimates to a thousandth of a ton' in html
 
     def test_about(self):
         content = self.get('about').content.decode()

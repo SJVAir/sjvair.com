@@ -97,6 +97,9 @@ def parse_response(text):
     header = table[0]
     if not REQUIRED_COLUMNS.issubset(header):
         raise ReportError(f'missing columns: {sorted(REQUIRED_COLUMNS - set(header))}')
+    for row in table[1:]:
+        if not isinstance(row, list) or len(row) != len(header):
+            raise ReportError('a data row does not match the header')
     return [dict(zip(header, row)) for row in table[1:]]
 
 

@@ -1,3 +1,5 @@
+import signal
+
 import requests
 
 from decimal import Decimal
@@ -11,6 +13,10 @@ from camp.apps.emissions.importers import pollution_map
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport
 
 MAX_CONSECUTIVE_FAILURES = 10
+# CARB rounds PMT and PM2_5T to 0.001 t, so tiny differences aren't mismatches.
+PM_ROUNDING = Decimal('0.0005')
+# What one facility's bad values can raise; counted as a failed facility, never fatal.
+APPLY_ERRORS = (ValueError, TypeError, KeyError, ArithmeticError)
 SCORE_COLUMNS = {
     'carb_cancer_score': 'CANC_SCORE',
     'carb_chronic_score': 'CHRON_SCORE',
@@ -75,6 +81,8 @@ class Command(BaseCommand):
         """Write one facility's values and mark it fetched. Returns (records set, unmatched years, PM mismatches)."""
         mine = {}
         for row in rows:
+            if row['YEAR'] is None:
+                continue
             if (str(row['CO']), row['DIS'], str(row['FACID'])) == (str(facility.county_code), facility.air_district.external_id, str(facility.facid)):
                 mine[int(row['YEAR'])] = row
         records = list(facility.emissions.all())
@@ -90,7 +98,7 @@ class Command(BaseCommand):
                 total = row.get('PMT')
                 if record.pm is not None and total is not None:
                     total = Decimal(str(total))
-                    if abs(record.pm - total) > Decimal('0.01') * max(abs(record.pm), abs(total)):
+                    if abs(record.pm - total) > max(Decimal('0.01') * max(abs(record.pm), abs(total)), PM_ROUNDING):
                         mismatches += 1
         unmatched = sum(1 for year in mine if year not in record_years and first_year is not None and year >= first_year)
         with transaction.atomic():
@@ -100,6 +108,18 @@ class Command(BaseCommand):
         return set_count, unmatched, mismatches
 
     def handle(self, *args, **options):
+        # A dyno restart sends SIGTERM; turn it into SystemExit so the finally below clears the caches.
+        previous = signal.signal(signal.SIGTERM, self.terminate)
+        try:
+            return self.crawl(options)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+    @staticmethod
+    def terminate(signum, frame):
+        raise SystemExit(128 + signum)
+
+    def crawl(self, options):
         pause = options['pause']
         report = self.find_report()
         queryset = self.facilities(report, options)
@@ -117,8 +137,9 @@ class Command(BaseCommand):
                 last_start = self.wait(pause, last_start)
                 try:
                     rows = pollution_map.fetch_facility(geoid, report)
+                    set_count, unmatched, mismatches = self.apply(facility, rows, report, first_year)
                 except pollution_map.ReportError as error:
-                    if not counts['fetched']:
+                    if not counts['fetched'] and not Facility.objects.filter(pollution_map_report=report).exists():
                         raise CommandError(
                             f'{report} did not return a usable report for {geoid} ({error}); nothing was written. '
                             f'If only this facility is bad, skip it by naming others with --facility.'
@@ -130,12 +151,15 @@ class Command(BaseCommand):
                     counts['failed'] += 1
                     streak += 1
                     self.stderr.write(str(error))
+                except APPLY_ERRORS as error:
+                    counts['failed'] += 1
+                    streak += 1
+                    self.stderr.write(f'{geoid}: {error!r}')
                 else:
                     streak = 0
                     counts['fetched'] += 1
                     if not rows:
                         counts['not_found'] += 1
-                    set_count, unmatched, mismatches = self.apply(facility, rows, report, first_year)
                     counts['records_set'] += set_count
                     counts['unmatched_years'] += unmatched
                     counts['pm_mismatch'] += mismatches

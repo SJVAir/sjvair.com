@@ -1,4 +1,5 @@
 import json
+import signal
 from decimal import Decimal
 from io import StringIO
 from unittest.mock import MagicMock, patch
@@ -67,6 +68,11 @@ class ClientTests(TestCase):
     def test_leading_dot_inside_strings_is_left_alone(self):
         rows = pollution_map.parse_response(BODY.replace('"Four Bar C Farms Inc"', '"A,.5 Co"'))
         assert rows[0]['FNAME'] == 'A,.5 Co'
+
+    def test_ragged_row_is_a_report_error(self):
+        ragged = f'([\n{HEADER},\n[2024, 10]\n]);'
+        with pytest.raises(pollution_map.ReportError):
+            pollution_map.parse_response(ragged)
 
     def test_broken_body_is_a_report_error(self):
         for text in (BROKEN, '<html>error</html>', '([["YEAR","CO"]]);'):
@@ -197,8 +203,9 @@ class ImportCommandTests(TestCase):
 
     def run_command(self, **options):
         out = StringIO()
+        self.err = StringIO()
         options.setdefault('pause', 0)
-        call_command('import_pollution_map', stdout=out, stderr=StringIO(), **options)
+        call_command('import_pollution_map', stdout=out, stderr=self.err, **options)
         return out.getvalue()
 
     def test_sets_pm25_and_scores_and_stamps(self):
@@ -227,6 +234,38 @@ class ImportCommandTests(TestCase):
         self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
         self.run_command()
         assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['pm_mismatch'] == 1
+
+    def test_pm_rounding_is_not_a_mismatch(self):
+        EmissionsRecord.objects.filter(facility_id=1, year=2023).update(pm=Decimal('0.0000845'))
+        self.specs['10_SJV_SJU_1'][1] = (10, 'SJV', 'SJU', 1, 2023, 0, .7)
+        self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
+        self.run_command()
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['pm_mismatch'] == 0
+
+    def test_real_pm_difference_is_a_mismatch(self):
+        EmissionsRecord.objects.filter(facility_id=1, year=2023).update(pm=Decimal('1.0'))
+        self.specs['10_SJV_SJU_1'][1] = (10, 'SJV', 'SJU', 1, 2023, 1.5, .7)
+        self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
+        self.run_command()
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['pm_mismatch'] == 1
+
+    def test_row_with_null_year_is_skipped(self):
+        self.specs['10_SJV_SJU_1'].append((10, 'SJV', 'SJU', 1, None, 5.0, 4.0))
+        self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
+        self.run_command()
+        assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == Decimal('0.9')
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 0
+
+    def test_non_numeric_value_fails_only_that_facility(self):
+        self.specs['10_SJV_SJU_1'][0] = (10, 'SJV', 'SJU', 1, 2024, 1.0, 'abc')
+        self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
+        before = EmissionsRecord.objects.get(facility_id=1, year=2024).pm25
+        self.run_command()
+        assert Facility.objects.get(pk=1).pollution_map_report == ''
+        assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == before
+        assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
+        assert '10_SJV_SJU_1' in self.err.getvalue()
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 1
 
     def test_rows_for_another_facility_are_ignored(self):
         self.specs['10_SJV_SJU_1'].append((11, 'SJV', 'SJU', 1, 2024, 5.0, 4.0))
@@ -260,6 +299,32 @@ class ImportCommandTests(TestCase):
             self.run_command()
         assert not Facility.objects.exclude(pollution_map_report='').exists()
         assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+
+    def test_malformed_body_on_a_resumed_crawl_is_a_failed_facility(self):
+        Facility.objects.filter(pk=1).update(pollution_map_report='a24_cei_facems_geoid')
+        self.bodies['15_SJV_SJU_2'] = BROKEN
+        self.run_command()
+        assert '15_SJV_SJU_2' in self.err.getvalue()
+        assert self.facility_requests() == ['15_SJV_SJU_2', '15_MD_KER_2']
+        assert Facility.objects.get(pk=2).pollution_map_report == ''
+        assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 1
+
+    def test_sigterm_handler_is_installed_for_the_run_and_restored(self):
+        before = signal.getsignal(signal.SIGTERM)
+        seen = []
+        original = pollution_map.discover_report
+
+        def spy(text):
+            seen.append(signal.getsignal(signal.SIGTERM))
+            return original(text)
+
+        with patch.object(pollution_map, 'discover_report', side_effect=spy):
+            self.run_command()
+        assert seen and seen[0] is not before
+        with pytest.raises(SystemExit):
+            seen[0](signal.SIGTERM, None)
+        assert signal.getsignal(signal.SIGTERM) == before
 
     def test_stops_after_consecutive_failures(self):
         plant = Facility.objects.get(pk=1)
