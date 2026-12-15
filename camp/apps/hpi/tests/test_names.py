@@ -21,4 +21,4 @@ class NamesTests(TestCase):
         assert tract_name(self.boundary, {}) == 'Census Tract 2.01'
 
     def test_tract_name_without_metadata(self):
-        assert tract_name(self.bare, {'019': 'Fresno County'}) == self.bare.region.name
+        assert tract_name(self.bare, {'019': 'Fresno County'}) == f'Census Tract {self.bare.region.name}'

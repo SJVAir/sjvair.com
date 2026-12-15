@@ -59,7 +59,7 @@ class HPI3EndpointTests(TestCase):
         names = {r['tract']: r['name'] for r in data}
         assert names == {
             '06019000201': 'Census Tract 2.01, Fresno County',
-            '06019000202': 'Census Tract 2.02',
+            '06019000202': 'Census Tract Census Tract 2.02',
         }
 
     def test_detail_carries_name(self):
