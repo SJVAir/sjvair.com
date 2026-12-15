@@ -1,3 +1,4 @@
+from django import forms
 from django.http import Http404
 
 from resticus import generics, http
@@ -99,8 +100,17 @@ class HPI3Meta(generics.Endpoint):
         return response
 
 
+class HPI3ValuesForm(forms.Form):
+    # Documents the query string in the OpenAPI schema; the endpoint validates `field` itself.
+    field = forms.ChoiceField(
+        choices=[(f.id, f.id) for f in hpi_fields.HPI_FIELDS],
+        help_text='A Healthy Places Index entry type id, listed in 3.0/meta/.',
+    )
+
+
 class HPI3Values(generics.Endpoint):
     """One Healthy Places Index field for every 2020 census tract, in one unpaginated reply. Pass `?field=` with an HPI entry type id (see `3.0/meta/`)."""
+    form_class = HPI3ValuesForm
 
     def get(self, request, *args, **kwargs):
         field_id = request.GET.get('field') or ''
