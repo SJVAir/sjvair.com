@@ -1,8 +1,11 @@
+import json
+
 from django.contrib.gis.geos import GEOSGeometry
 from django.test import TestCase, RequestFactory
 from django.urls import reverse
 
 from camp.api.v2.hpi import endpoints
+from camp.apps.hpi.fields import HPI_FIELDS
 from camp.apps.regions.models import Boundary, Region
 from camp.utils.test import get_response_data
 
@@ -139,3 +142,27 @@ class HPI3RegionFilterTests(TestCase):
         response = self.get(region_id=region.sqid, within_mode='bogus')
         assert response.status_code == 400
         assert response.json() == {'error': 'within_mode must be contained or overlaps.'}
+
+
+class HPI3MetaTests(TestCase):
+    def test_meta_routes_to_meta_not_a_tract(self):
+        response = self.client.get(reverse('api:v2:hpi:hpi3-meta'))
+        assert response.status_code == 200
+        assert reverse('api:v2:hpi:hpi3-meta').endswith('/hpi/3.0/meta/')
+
+    def test_meta_covers_every_field(self):
+        data = self.client.get(reverse('api:v2:hpi:hpi3-meta')).json()['data']
+        assert list(data['fields']) == [f.id for f in HPI_FIELDS]
+        assert list(data['scales']) == [f.id for f in HPI_FIELDS]
+        assert data['fields']['hpi-pm25']['group'] == 'clean-environment'
+        assert data['attribution']['logo'] is None
+        assert '{date}' in data['attribution']['citation']
+        assert '{percent}' in data['texts']['percentile']
+        assert list(data['texts']['quartile']) == ['1', '2', '3', '4']
+
+    def test_meta_is_plain_json(self):
+        response = endpoints.HPI3Meta.as_view()(RequestFactory().get('/'))
+        payload = get_response_data(response)
+        json.dumps(payload)  # no lazy objects
+        assert isinstance(payload['data']['fields']['hpi-score']['summary'], str)
+        assert response['Cache-Control'] == 'public, max-age=3600'

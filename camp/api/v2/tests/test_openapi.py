@@ -118,6 +118,7 @@ class OpenAPISchemaTests(TestCase):
     def test_hpi3_paths_are_documented(self):
         assert any(p.endswith('hpi/3.0/') for p in self.paths)
         assert any(p.endswith('hpi/3.0/{tract}/') for p in self.paths)
+        assert any(p.endswith('hpi/3.0/meta/') for p in self.paths)
 
     def test_hpi3_year_query_param_is_documented(self):
         list_params = self.paths['/hpi/3.0/']['get']['parameters']
