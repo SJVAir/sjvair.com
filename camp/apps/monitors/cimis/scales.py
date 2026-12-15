@@ -26,7 +26,7 @@ WEATHER_NOTES = {
 
 # (key, label, min, max, color, description); half-open: min <= value < max
 _TEMPERATURE = [
-    ('freezing', _('Freezing'), None, 32, '#4c6edb', _('At or below freezing; ice and frost are likely.')),
+    ('freezing', _('Freezing'), None, 32, '#4c6edb', _('Below freezing; ice and frost are likely.')),
     ('cold', _('Cold'), 32, 50, '#6fa8dc', _('Cold enough to need a warm coat.')),
     ('cool', _('Cool'), 50, 65, '#8fd3c7', _('Cool; a light jacket is comfortable.')),
     ('mild', _('Mild'), 65, 80, '#a6d96a', _('Mild and comfortable for most people.')),
@@ -68,11 +68,11 @@ _WINDSPEED = [
 
 # Bands for a day's total.
 _PRECIPITATION = [
-    ('none', _('None'), 0, 0.01, '#d9d9d9', _('No measurable rain.')),
-    ('light', _('Light'), 0.01, 0.10, '#c6dbef', _('Light rain or drizzle.')),
-    ('moderate', _('Moderate'), 0.10, 0.50, '#6baed6', _('A steady rain.')),
-    ('heavy', _('Heavy'), 0.50, 1.00, '#2171b5', _('Heavy rain; puddles and runoff.')),
-    ('very-heavy', _('Very heavy'), 1.00, None, '#08306b', _('Very heavy rain; flooding is possible.')),
+    ('none', _('None'), 0, 0.01, '#d9d9d9', _('No measurable rain in a day (since midnight).')),
+    ('light', _('Light'), 0.01, 0.10, '#c6dbef', _('Light rain or drizzle in a day (since midnight).')),
+    ('moderate', _('Moderate'), 0.10, 0.50, '#6baed6', _('A steady rain in a day (since midnight).')),
+    ('heavy', _('Heavy'), 0.50, 1.00, '#2171b5', _('Heavy rain in a day (since midnight); puddles and runoff.')),
+    ('very-heavy', _('Very heavy'), 1.00, None, '#08306b', _('Very heavy rain in a day (since midnight); flooding is possible.')),
 ]
 
 # (entry model, levels, source)

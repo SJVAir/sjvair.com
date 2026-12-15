@@ -131,7 +131,7 @@ class MonitorList(DatasetParamMixin, CachedEndpointMixin, MonitorMixin, generics
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        dataset = self.request.GET.get('dataset')
+        dataset = self.get_dataset()
         if dataset in settings.MONITOR_OPT_IN_TYPES.values():
             lookup = Q()
             for subclass in Monitor.get_opt_in_subclasses(dataset):
