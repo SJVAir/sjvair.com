@@ -1,4 +1,5 @@
 import csv
+import html
 import io
 import re
 
@@ -45,6 +46,20 @@ class HomeTests(ViewTestCase):
     def test_home_defaults_to_pm25(self):
         response = self.get('home')
         assert response.context['scope'].pollutant.key == 'pm25'
+
+    def test_a_year_without_pm25_defaults_to_nox(self):
+        # The fixture's 2023 records carry no PM2.5 (the crawl hasn't filled it).
+        assert self.get('home', params={'year': 2023}).context['scope'].pollutant.key == 'nox'
+        assert self.get('home', params={'year': 2023, 'pollutant': 'bogus'}).context['scope'].pollutant.key == 'nox'
+
+    def test_an_explicit_pm25_is_honoured_without_data(self):
+        assert self.get('home', params={'year': 2023, 'pollutant': 'pm25'}).context['scope'].pollutant.key == 'pm25'
+
+    def test_the_default_is_checked_once_per_year(self):
+        stats.default_criteria(2024)
+        with CaptureQueriesContext(connection) as queries:
+            assert stats.default_criteria(2024) == 'pm25'
+        assert len(queries) == 0
 
     def test_the_stats_row_is_derived_not_counts(self):
         # The entry cards carry the counts; the stats row the total, its change, and its concentration.
@@ -324,6 +339,13 @@ class MapTests(ViewTestCase):
         # The options dropdown is named as on the pesticides maps.
         assert '<span class="map-toolbar-label">Tweaks</span>' in content
         assert 'fa-flask-gear' in content
+
+    def test_the_map_query_names_the_resolved_pollutant(self):
+        # The API's own default is NOx, so the map's data URLs must say which pollutant the page shows.
+        content = self.get('map').content.decode()
+        assert parse_qs(html.unescape(map_data(content, 'query')))['pollutant'] == ['pm25']
+        content = self.get('map', params={'year': 2023}).content.decode()
+        assert parse_qs(html.unescape(map_data(content, 'query')))['pollutant'] == ['nox']
 
     def test_map_page_search_narrows_the_facilities(self):
         content = self.get('map', params={'q': 'cement'}).content.decode()

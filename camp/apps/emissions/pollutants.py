@@ -77,7 +77,9 @@ ACUTE = Pollutant('acute', 'Acute-weighted', 'Acute hazard-weighted toxics (rela
 WEIGHTED = [CANCER, CHRONIC, ACUTE]
 
 POLLUTANTS = {pollutant.key: pollutant for pollutant in CRITERIA + PRECURSORS + WEIGHTED}
+# PM2.5 is the explorer's default, NOx while a year has no PM2.5 estimates yet (stats.default_criteria).
 DEFAULT_CRITERIA = 'pm25'
+DEFAULT_CRITERIA_FALLBACK = 'nox'
 DEFAULT_TOXIC = 'cancer'
 
 # The ten toxics the explorer used to store as columns, by their old picker

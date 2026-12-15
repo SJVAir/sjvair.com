@@ -27,8 +27,8 @@ from django.db.models.functions import Cast, Coalesce, Lower
 from camp.apps.emissions import cepam
 from camp.apps.emissions.models import MINOR_SOURCE_SIC_CODES, CountyInventory, EmissionsRecord, Facility, ToxicEmission, ToxicPollutant
 from camp.apps.emissions.pollutants import (
-    CRITERIA, DEFAULT_CRITERIA, DEFAULT_TOXIC, LBS_PER_TON, LEGACY_TOXIC_KEYS, NH3, POLLUTANTS, PRECURSORS, WEIGHTED, Pollutant,
-    get_pollutant, toxic_pollutant,
+    CRITERIA, DEFAULT_CRITERIA, DEFAULT_CRITERIA_FALLBACK, DEFAULT_TOXIC, LBS_PER_TON, LEGACY_TOXIC_KEYS, NH3, POLLUTANTS, PRECURSORS, WEIGHTED, Pollutant,
+    toxic_pollutant,
 )
 from camp.apps.regions.models import Region
 
@@ -151,6 +151,23 @@ def latest_year():
     return years[-1] if years else None
 
 
+def default_criteria(year):
+    """
+    The criteria pollutant a page shows when none is requested: PM2.5 once
+    `year` has any PM2.5 estimate, NOx until then (the PM2.5 crawl fills the
+    column after the import, and an empty default view helps no one). Cached
+    under the generation, so an import retires it.
+    """
+    if year is None:
+        return DEFAULT_CRITERIA_FALLBACK
+    has_pm25 = cache.get_or_set(
+        f'{prefix()}:has-pm25:{year}',
+        lambda: EmissionsRecord.objects.filter(year=year, pm25__isnull=False).exists(),
+        CACHE_TIMEOUT,
+    )
+    return DEFAULT_CRITERIA if has_pm25 else DEFAULT_CRITERIA_FALLBACK
+
+
 def facility_count(year):
     """How many facilities reported to CARB in `year`, minor sources included (the About page's figure)."""
     if year is None:
@@ -225,9 +242,10 @@ class Scope:
             'minor': '1' if self.minor else None,
         }
         values.update(overrides)
-        if values.get('year') == latest_year():
+        year = values.get('year')
+        if year == latest_year():
             values['year'] = None
-        default = DEFAULT_TOXIC if values.get('toxics') else DEFAULT_CRITERIA
+        default = DEFAULT_TOXIC if values.get('toxics') else default_criteria(year)
         if values.get('pollutant') == default:
             values['pollutant'] = None
         return {key: value for key, value in values.items() if value not in (None, '')}
@@ -279,10 +297,16 @@ def resolve_scope(params):
         county = Region.objects.counties().filter(slug=params['county']).first()
     toxics = params.get('toxics') == '1'
     key = params.get('pollutant')
+    if toxics:
+        pollutant = resolve_toxic(key)
+    elif key in POLLUTANTS and not POLLUTANTS[key].toxic:
+        pollutant = POLLUTANTS[key]
+    else:
+        pollutant = POLLUTANTS[default_criteria(year)]
     return Scope(
         year=year,
         county=county,
-        pollutant=resolve_toxic(key) if toxics else get_pollutant(key),
+        pollutant=pollutant,
         minor=params.get('minor') == '1',
     )
 
