@@ -1,10 +1,11 @@
-{% load sjvair %}
-Your data export is ready for download:
+{% load sjvair %}## Your data export is ready
 
-* **Monitor**: [{{ monitor.name }}]({{ monitor.get_absolute_url|urlify }}) ({{ monitor.get_device }})
-* **Date Range**: {{ start_date }} - {{ end_date }}
+Your data export for **{{ monitor.name|md_escape }}** is ready to download.
+
+* **Monitor**: [{{ monitor.name|md_escape }}]({{ monitor.get_absolute_url|urlify }}) ({{ monitor.get_device|md_escape }})
+* **Date range**: {{ start_date }} - {{ end_date }}
 * **Download**: [{{ url }}]({{ url }})
 
 Thanks!
 
---The [SJVAir.com](https://www.sjvair.com/) team
+The [SJVAir.com](https://www.sjvair.com/) team

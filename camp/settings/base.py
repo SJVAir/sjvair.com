@@ -93,6 +93,12 @@ DEFAULT_POLLUTANT = env('DEFAULT_POLLUTANT', 'pm25')
 
 DOMAIN = env('DOMAIN', '')
 
+SOCIAL_LINKS = {
+    'Bluesky': 'https://bsky.app/profile/sjvair.com',
+    'Facebook': 'https://www.facebook.com/sjvair',
+    'Instagram': 'https://www.instagram.com/sjvair_quality',
+}
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/2.2/howto/deployment/checklist/
 

@@ -8,10 +8,10 @@ from django.utils import timezone
 from django_huey import db_task
 
 from camp.apps.entries import models as entry_models
+from camp.apps.entries.emails import ExportReadyEmail
 from camp.apps.entries.utils import generate_export_path
 from camp.apps.monitors.models import Monitor
 from camp.utils.datetime import chunk_date_range
-from camp.utils.email import send_email
 
 
 def migrate_legacy_entry(monitor, entry):
@@ -152,17 +152,15 @@ def data_export(monitor_id, start_date, end_date, scope=None, email=None):
     url = default_storage.url(path)
 
     if email:
-        send_email(
-            subject=f'Your SJVAir data export for "{monitor.name}" is ready',
-            template='email/entry-export-download.md',
+        ExportReadyEmail(
             context={
                 'url': url,
                 'monitor': monitor,
                 'start_date': start_date,
                 'end_date': end_date,
             },
-            to=email,
-        )
+            to=[email],
+        ).send()
 
     return {
         'status': 'complete',

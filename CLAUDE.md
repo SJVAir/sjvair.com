@@ -26,6 +26,17 @@ Tests use `camp.settings.test` which runs Huey in immediate/synchronous mode and
 
 Tests use `django.test.TestCase` with setup in the test methods or setUp and pytest-style assert statements (`assert x` instead of `self.isX()`).
 
+## Email
+
+Emails are `MarkdownEmailMessage` subclasses (`camp/utils/mail`), one per email, in each app's `emails.py`
+(subject template, `template_name`, default recipients read from settings in `__init__`). Bodies are Markdown
+templates in `camp/templates/email/`: the Markdown source is the plain-text part and its rendering in the
+branded layout is the HTML part. Wrap any user-written text in `|md_escape`; use `{% email_block %}` for
+layout Markdown can't do (side-by-side boxes); links must be absolute (`|urlify`). Call `.send()` inside
+tasks and `.schedule()` (context must pickle) from request handlers, as the contact form does. Look at them with
+`docker compose run --rm web python manage.py preview_email` (writes `tmp/emails/`; add a sample to `SAMPLES`
+in `camp/apps/contact/management/commands/preview_email.py` for each new email).
+
 ## Pesticide Data Import
 
 PUR data and chemical enrichment must be imported in order. Each step depends on the previous.

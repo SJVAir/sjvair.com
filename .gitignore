@@ -120,3 +120,6 @@ public/
 
 # Local, uncommitted Claude Code notes
 CLAUDE.local.md
+
+# Email previews
+tmp/
