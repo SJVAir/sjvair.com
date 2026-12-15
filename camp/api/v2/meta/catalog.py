@@ -303,7 +303,7 @@ def _weather():
         'California Irrigation Management Information System (CIMIS)', '',
         ['monitor'],
         _monitor_entry_types(weather=True),
-        meta_url=reverse('api:v2:monitors:monitor-meta'),
+        meta_url=reverse('api:v2:monitors:weather-meta'),
         places_url=_monitor_list_url('weather'),
         monitor_types=_monitor_types(weather=True),
     )
