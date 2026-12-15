@@ -427,3 +427,31 @@ class DisplayCityTests(SimpleTestCase):
     def test_blank_is_blank(self):
         assert stats.display_city('') == ''
         assert stats.display_city(None) == ''
+
+
+class ExplicitPollutantTests(StatsTestCase):
+    def test_a_named_default_stays_in_links(self):
+        assert scope(pollutant='pm25').query() == '?pollutant=pm25'
+        assert scope(pollutant='nox').query() == '?pollutant=nox'
+        assert scope(pollutant='pm25', year=2023, county='fresno').query() == '?year=2023&county=fresno&pollutant=pm25'
+
+    def test_an_unnamed_default_is_still_left_out(self):
+        assert scope().query() == ''
+        assert scope(pollutant='bogus').query() == ''
+        # 2023 has no PM2.5, so its default is NOx: no pollutant in the link, just the year.
+        assert scope(year=2023).query() == '?year=2023'
+
+    def test_changing_only_the_year_keeps_what_the_user_picked(self):
+        # A user on 2024 who picked NOx: the 2023 link must say so, or 2023's default (also NOx here) hides it
+        # and, in a year with PM2.5, the default would swap it to PM2.5.
+        picked = scope(pollutant='nox')
+        assert picked.query(year=2023) == '?year=2023&pollutant=nox'
+        picked_pm25 = scope(year=2023, pollutant='pm25')
+        assert 'pollutant=pm25' in picked_pm25.query(year=2024)
+
+    def test_a_named_toxic_is_kept(self):
+        assert scope(toxics=1, pollutant='cancer').query() == '?pollutant=cancer&toxics=1'
+        assert scope(toxics=1).query() == '?toxics=1'
+
+    def test_resolve_scope_records_it(self):
+        assert scope(pollutant='pm25').explicit and not scope().explicit and not scope(pollutant='bogus').explicit

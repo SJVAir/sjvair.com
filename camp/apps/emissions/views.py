@@ -1440,7 +1440,7 @@ class AreaPage(FacilitiesTabMixin, OilGasTabMixin, MethaneTabMixin, ScopeMixin, 
     def area_scope(self):
         """The page's scope narrowed to its area, county-free (the page is the area)."""
         base = self.get_scope()
-        return stats.Scope(year=base.year, county=None, pollutant=base.pollutant, minor=base.minor, area=self.get_area())
+        return stats.Scope(year=base.year, county=None, pollutant=base.pollutant, minor=base.minor, area=self.get_area(), explicit=base.explicit)
 
     def area_filters(self):
         """The Facilities tab's filters: the facility list's, less its region (the page is the area)."""
@@ -1490,7 +1490,7 @@ class AreaPage(FacilitiesTabMixin, OilGasTabMixin, MethaneTabMixin, ScopeMixin, 
         totals = stats.totals(scope)
         total = totals['value'] or 0
         county = self.get_county()
-        county_scope = stats.Scope(year=base.year, county=county, pollutant=base.pollutant, minor=base.minor)
+        county_scope = stats.Scope(year=base.year, county=county, pollutant=base.pollutant, minor=base.minor, explicit=base.explicit)
         # No share of the county past the boundary (?buffer=): the band can reach into another county.
         county_total = stats.totals(county_scope)['value'] if county and tab in ('overview', 'facilities') and not getattr(area, 'buffer', 0) else None
         if tab == 'facilities':
@@ -1713,6 +1713,7 @@ class RegionPage(RegionLookupMixin, AreaPage):
         extra['buffer_note'] = self.buffer_note()
         county_scope = stats.Scope(
             year=self.get_scope().year, county=region, pollutant=self.get_scope().pollutant, minor=self.get_scope().minor,
+            explicit=self.get_scope().explicit,
         ) if region.type == Region.Type.COUNTY and tab == 'overview' else None
         return super().get_context_data(
             # `name` is the plain heading (h1); `title` (the <title> tag and

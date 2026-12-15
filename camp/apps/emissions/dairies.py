@@ -547,7 +547,8 @@ def resolve_scope(params):
     county = None
     if params.get('county'):
         county = Region.objects.counties().filter(slug=params['county']).first()
-    return stats.Scope(year=year, county=county, pollutant=pollutant), notes
+    named = bool(raw) and raw in POLLUTANT_KEYS and not toxics
+    return stats.Scope(year=year, county=county, pollutant=pollutant, explicit=named), notes
 
 
 def grant_totals(county):

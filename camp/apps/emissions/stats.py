@@ -236,6 +236,9 @@ class Scope:
     minor: bool = False
     # A region or radius the scope is narrowed to (areas.RegionArea / areas.RadiusArea).
     area: Optional[object] = None
+    # The request named the pollutant. The default depends on the year, so a
+    # named one is always kept in links; only an unnamed default is left out.
+    explicit: bool = False
 
     @property
     def toxics(self):
@@ -251,7 +254,11 @@ class Scope:
         return ':'.join(str(part) for part in parts)
 
     def params(self, **overrides):
-        """The scope as query parameters, leaving out every default."""
+        """
+        The scope as query parameters, leaving out every default: a pollutant
+        goes only when the request named it (or an override does), so changing
+        just the year can't swap a user's NOx for PM2.5.
+        """
         values = {
             'year': self.year,
             'county': self.county.slug if self.county else None,
@@ -264,7 +271,8 @@ class Scope:
         if year == latest_year():
             values['year'] = None
         default = DEFAULT_TOXIC if values.get('toxics') else default_criteria(year)
-        if values.get('pollutant') == default:
+        named = self.explicit or 'pollutant' in overrides
+        if values.get('pollutant') == default and not named:
             values['pollutant'] = None
         return {key: value for key, value in values.items() if value not in (None, '')}
 
@@ -315,17 +323,21 @@ def resolve_scope(params):
         county = Region.objects.counties().filter(slug=params['county']).first()
     toxics = params.get('toxics') == '1'
     key = params.get('pollutant')
+    explicit = True
     if toxics:
         pollutant = resolve_toxic(key)
+        explicit = bool(key)
     elif key in POLLUTANTS and not POLLUTANTS[key].toxic:
         pollutant = POLLUTANTS[key]
     else:
         pollutant = POLLUTANTS[default_criteria(year)]
+        explicit = False
     return Scope(
         year=year,
         county=county,
         pollutant=pollutant,
         minor=params.get('minor') == '1',
+        explicit=explicit,
     )
 
 

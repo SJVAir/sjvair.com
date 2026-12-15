@@ -54,6 +54,12 @@ class HomeTests(ViewTestCase):
         assert self.get('home', params={'year': 2023}).context['scope'].pollutant.key == 'nox'
         assert self.get('home', params={'year': 2023, 'pollutant': 'bogus'}).context['scope'].pollutant.key == 'nox'
 
+    def test_the_year_menu_keeps_a_named_pollutant(self):
+        content = self.get('home', params={'pollutant': 'pm25'}).content.decode()
+        menu = content[content.index('explorer-scope-years'):]
+        menu = menu[:menu.index('</div>')]
+        assert 'pollutant=pm25' in html.unescape(menu) and 'year=2023' in html.unescape(menu)
+
     def test_an_explicit_pm25_is_honoured_without_data(self):
         assert self.get('home', params={'year': 2023, 'pollutant': 'pm25'}).context['scope'].pollutant.key == 'pm25'
 
