@@ -1,6 +1,6 @@
 # Manual re-runs
 
-Data imports and upkeep jobs that nobody runs for us. If it is not here, a scheduled Huey task already does it.
+Data imports and upkeep jobs that nobody runs for us. If an import is not here, a scheduled Huey task already does it. The one repair that is also manual, `repair_summaries` after a missed nightly rollup, is in the last section.
 
 Run on Heroku as `heroku run -a <app> -- python manage.py <command>`. For long jobs use `heroku run:detached -a <app> -- ...` so a dropped connection does not kill them. Cadences marked "check" were read off help text or URLs, not confirmed against the source.
 
@@ -11,7 +11,7 @@ Run on Heroku as `heroku run -a <app> -- python manage.py <command>`. For long j
 | **BEFORE IT EXPIRES** | | | | |
 | NASA Earthdata token (TEMPO) | `renew_earthdata_token` | Every 60 days; reminder email at 10 days or less left | Interactive `heroku run` (prompts) | TEMPO ingest fails (401) once it lapses |
 | **YEARLY** | | | | |
-| CARB facility PM2.5 | `import_pollution_map` | After CARB posts a new Pollution Mapping Tool release | Detached dyno, ~2.75 h | PR #367, not merged yet. After `import_ceidars` |
+| CARB facility PM2.5 | `import_pollution_map` | After CARB posts a new Pollution Mapping Tool release | Detached dyno, ~2.75 h | After `import_ceidars`. PM2.5 becomes the default only after a full run finishes |
 | CEIDARS facilities | `import_ceidars --year YYYY` | When CARB posts a new inventory year | Detached dyno | Run first; others build on it |
 | Toxic contaminants per facility | `import_toxics --year YYYY` | Same year as CEIDARS | Detached dyno | After `import_ceidars` |
 | County inventory (CEPAM) | `import_cepam --year YYYY` | Same year as CEIDARS | Detached dyno | Accepts a range, e.g. 2010-2024 |
@@ -49,9 +49,8 @@ heroku run -a <app> -- python manage.py renew_earthdata_token
 
 ### CARB facility PM2.5 (`import_pollution_map`)
 
-- Branch `feature/emissions-pm25`, PR #367. Not merged: this does not exist on `main` yet.
-- Once a year, after CARB publishes a new Pollution Mapping Tool release (report prefix changes, e.g. a24 to a25). The command finds the new prefix itself and tells you if its pinned one is stale.
-- Run after `import_ceidars` for the same year. It only fills facilities we already hold.
+- Once a year, after CARB publishes a new Pollution Mapping Tool release (report prefix changes, e.g. a24 to a25). The command reads the highest active release off the map page, retrying like a facility fetch. If it still cannot, it stops and asks for `--report aNN_cei_facems_geoid`. It refuses a release older than one already stored.
+- Run after `import_ceidars` for the same year. It only fills facilities we already hold. Run it again after a later `import_ceidars` adds a year: the import unmarks a facility when it adds a record, so the bare command fetches just those.
 - About 9,900 facilities at 1 request per second, so about 2.75 hours.
 
 ```
@@ -60,7 +59,9 @@ heroku run -a <app> -- python manage.py audit_emissions_imports
 ```
 
 - Resumable: if the dyno is killed, run the same command again. It skips facilities already fetched for this report.
-- Flags: `--pause SECONDS` (default 1.0), `--refresh` (refetch all), `--limit N`, `--facility <sqid>` (repeatable).
+- PM2.5 becomes the explorer's default for a year only after one run has fetched every facility for a release and the year has PM2.5. `--limit`, `--facility` and runs that stop early never do that.
+- A header-only response from CARB never wipes values a facility already has. Ten failures, or 25 empty responses, in a row stop the run: run it again to resume.
+- Flags: `--pause SECONDS` (default 1.0), `--refresh` (refetch all), `--limit N` (0 fetches nothing), `--facility <sqid>` (repeatable), `--report NAME` (the release, when the map page cannot be read).
 
 ### Emissions order
 
@@ -98,3 +99,7 @@ Then `import_locations` for schools and child care, and `import_population` (nee
 ### Automatic, for reference
 
 Easy to mistake for manual: `import_icis_air` (Mondays), `import_wells` (Sundays), `import_carbon_mapper` (4th of the month), `import_calheatscore`, `import_hms`, `import_tempo` and `fetch_forecasts`, `fetch_spraydays`. Their commands exist for backfills only.
+
+### After a missed nightly summary rollup
+
+Not a scheduled retry: when a nightly summaries rollup is missed, run `repair_summaries` for the affected monitors or regions. It is always scoped and has a `--dry-run`. The steps and flags are in `CLAUDE.md`, under "`repair_summaries`".
