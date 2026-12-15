@@ -14,7 +14,7 @@ from huey import crontab
 
 from camp.utils.text import render_markdown
 from camp.apps.monitors.legacy_backfill import (
-    LEGACY_BACKFILL_MAP, chunk_start_for, chunk_end_for, find_missing_raw_entries,
+    LEGACY_BACKFILL_MAP, chunk_start_for, chunk_end_for, find_missing_raw_entries, load_legacy_rows,
     monitors_with_legacy_data_in, find_incomplete_pipelines, pipeline_entry_models,
     monitors_with_incomplete_pipelines_in,
 )
@@ -87,8 +87,14 @@ def backfill_monitor_chunk(job_id, monitor_id, chunk_start, chunk_end, batch_id)
             monitor = None
 
         if monitor is not None:
+            # One read of the window serves every entry model.
+            legacy_rows = load_legacy_rows(monitor, chunk_start, chunk_end)
             for entry_model, mapping in LEGACY_BACKFILL_MAP.get(type(monitor), {}).items():
-                missing = find_missing_raw_entries(monitor, entry_model, mapping, chunk_start, chunk_end)
+                if not legacy_rows:
+                    break
+                missing = find_missing_raw_entries(
+                    monitor, entry_model, mapping, chunk_start, chunk_end, legacy_rows=legacy_rows,
+                )
                 if missing:
                     created_count += _insert_raw_entries(entry_model, missing)
     finally:
