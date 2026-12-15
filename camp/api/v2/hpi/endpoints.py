@@ -5,7 +5,7 @@ from resticus import generics, http
 from camp.api.v2.ces.endpoints import WithinModeMixin
 from camp.apps.hpi import fields as hpi_fields
 from camp.apps.hpi.models import HPI3
-from camp.apps.hpi.names import county_names, tract_name
+from camp.apps.hpi.names import county_names, region_tract_name, tract_name
 from camp.apps.hpi.scales import get_hpi_scales
 
 from .filters import HPI3Filter
@@ -95,5 +95,51 @@ class HPI3Meta(generics.Endpoint):
             'scales': {id: scale.to_json() for id, scale in get_hpi_scales().items()},
         }
         response = http.Http200({'data': _plain(payload)})
+        response['Cache-Control'] = 'public, max-age=3600'
+        return response
+
+
+class HPI3Values(generics.Endpoint):
+    """One Healthy Places Index field for every 2020 census tract, in one unpaginated reply. Pass `?field=` with an HPI entry type id (see `3.0/meta/`)."""
+
+    def get(self, request, *args, **kwargs):
+        field_id = request.GET.get('field') or ''
+        field = hpi_fields.FIELDS_BY_ID.get(field_id)
+        if field is None:
+            return http.Http400({'error': 'The field parameter must be a Healthy Places Index entry type, such as hpi-score.'})
+
+        overall = field.id == 'hpi-score'
+        columns = [field.model_field, 'hpi']
+        if field.percentile:
+            columns.append(f'{field.model_field}_p')
+        if overall:
+            columns += ['hpi_quartile', 'least_healthy_25pct']
+        columns = list(dict.fromkeys(columns))
+        rows = (
+            HPI3.objects.filter(boundary__version='2020')
+            .order_by('boundary__region__external_id')
+            .values(
+                'boundary__region__external_id', 'boundary__region__name',
+                'boundary__region__metadata', *columns,
+            )
+        )
+
+        counties = county_names()
+        tracts = {}
+        for row in rows:
+            tract = {
+                'name': region_tract_name(
+                    row['boundary__region__name'], row['boundary__region__metadata'], counties
+                ),
+                'value': row[field.model_field],
+                'percentile': row[f'{field.model_field}_p'] if field.percentile else None,
+                'scored': row['hpi'] is not None,
+            }
+            if overall:
+                tract['quartile'] = row['hpi_quartile']
+                tract['least_healthy'] = row['least_healthy_25pct']
+            tracts[row['boundary__region__external_id']] = tract
+
+        response = http.Http200({'data': {'field': field.id, 'tracts': tracts}})
         response['Cache-Control'] = 'public, max-age=3600'
         return response

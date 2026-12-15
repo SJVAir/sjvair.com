@@ -16,6 +16,14 @@ def county_names():
     return names
 
 
+def region_tract_name(region_name, metadata, counties):
+    """Like `tract_name`, from a tract region's `name` and `metadata` (no model instances)."""
+    metadata = metadata or {}
+    base = metadata.get('namelsad') or str(Region.TYPE_NAME_TEMPLATES[Region.Type.TRACT]).format(name=region_name)
+    county = counties.get(metadata.get('countyfp'))
+    return f'{base}, {county}' if county else base
+
+
 def tract_name(boundary, counties):
     """A tract's friendly name: "Census Tract 1, Fresno County".
 
@@ -23,7 +31,4 @@ def tract_name(boundary, counties):
     and to the regions name template ("Census Tract {name}") when `namelsad` is missing.
     """
     region = boundary.region
-    metadata = region.metadata or {}
-    base = metadata.get('namelsad') or str(Region.TYPE_NAME_TEMPLATES[Region.Type.TRACT]).format(name=region.name)
-    county = counties.get(metadata.get('countyfp'))
-    return f'{base}, {county}' if county else base
+    return region_tract_name(region.name, region.metadata, counties)

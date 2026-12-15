@@ -189,3 +189,70 @@ class HPI3MetaTests(TestCase):
         json.dumps(payload)  # no lazy objects
         assert isinstance(payload['data']['fields']['hpi-score']['summary'], str)
         assert response['Cache-Control'] == 'public, max-age=3600'
+
+
+class HPI3ValuesTests(TestCase):
+    fixtures = ['hpi']
+
+    def get(self, **params):
+        return self.client.get(reverse('api:v2:hpi:hpi3-values'), params)
+
+    def test_route_is_not_a_tract(self):
+        assert reverse('api:v2:hpi:hpi3-values').endswith('/hpi/3.0/values/')
+        assert self.get(field='hpi-score').status_code == 200
+
+    def test_overall_field_carries_quartile_and_least_healthy(self):
+        HPI3.objects.filter(pk=1).update(hpi_p=0.7)
+        response = self.get(field='hpi-score')
+        assert response['Cache-Control'] == 'public, max-age=3600'
+        data = response.json()['data']
+        assert data['field'] == 'hpi-score'
+        assert list(data['tracts']) == ['06019000201', '06019000202']
+        assert data['tracts']['06019000201'] == {
+            'name': 'Census Tract 2.01, Fresno County', 'value': 0.5, 'percentile': 0.7,
+            'scored': True, 'quartile': 3, 'least_healthy': False,
+        }
+
+    def test_unscored_tract_has_scored_false_and_nulls(self):
+        HPI3.objects.filter(pk=2).update(hpi=None, hpi_p=None, hpi_quartile=None, least_healthy_25pct=None)
+        tract = self.get(field='hpi-score').json()['data']['tracts']['06019000202']
+        assert tract == {
+            'name': 'Census Tract Census Tract 2.02', 'value': None, 'percentile': None,
+            'scored': False, 'quartile': None, 'least_healthy': None,
+        }
+
+    def test_scored_follows_the_overall_score_not_the_field(self):
+        HPI3.objects.filter(pk=2).update(hpi=None)
+        tract = self.get(field='hpi-pm25').json()['data']['tracts']['06019000202']
+        assert tract['value'] == 14.9
+        assert tract['percentile'] == 0.05
+        assert tract['scored'] is False
+        assert 'quartile' not in tract
+
+    def test_context_field_has_no_percentile_or_quartile(self):
+        HPI3.objects.filter(pk=1).update(pop_white_pct=0.4)
+        tracts = self.get(field='hpi-white').json()['data']['tracts']
+        assert tracts['06019000201']['value'] == 0.4
+        for tract in tracts.values():
+            assert tract['percentile'] is None
+            assert 'quartile' not in tract and 'least_healthy' not in tract
+
+    def test_only_2020_rows(self):
+        # The fixture's 2010 row has no 2020 twin: two tracts, not three.
+        assert len(self.get(field='hpi-score').json()['data']['tracts']) == 2
+
+    def test_bad_field_is_400_naming_field(self):
+        for params in ({'field': 'pm25'}, {'field': 'hpi'}, {'field': ''}, {}):
+            response = self.get(**params)
+            assert response.status_code == 400, params
+            assert 'field' in response.json()['error']
+
+    def test_query_count_does_not_grow_with_rows(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as two:
+            assert len(self.get(field='hpi-score').json()['data']['tracts']) == 2
+        HPI3.objects.filter(pk=2).delete()
+        with CaptureQueriesContext(connection) as one:
+            assert len(self.get(field='hpi-score').json()['data']['tracts']) == 1
+        assert len(two) == len(one)
