@@ -119,15 +119,28 @@ def points_to_clear():
     return cleared
 
 
-def pollution_map():
-    """import_pollution_map has fetched every facility for the newest stamp's report (it resumes where it stopped)."""
-    command = 'import_pollution_map'
-    fix = 'python manage.py import_pollution_map'
+def _pollution_map_report():
+    """The release the newest import_pollution_map run fetched, else the newest one stored on a facility, else None."""
     stamp = _stamp(pollution_map_importer.SOURCE)
-    report = ((stamp.notes or {}).get('report') or stamp.version) if stamp else pollution_map_importer.PINNED_REPORT
-    total = Facility.objects.count()
-    done = Facility.objects.filter(pollution_map_report=report).count()
-    found = f'{done:,}/{total:,} facilities fetched for {report}; {_stamped(stamp)}'
+    report = ((stamp.notes or {}).get('report') or stamp.version) if stamp else None
+    return stamp, report or pollution_map_importer.newest_stored_report()
+
+
+def _pollution_map_fix(report):
+    """The bare command resumes facilities not yet fetched for `report`; once every one is, only --refresh fetches anything."""
+    unfetched = pollution_map_importer.fetchable(Facility.objects.exclude(pollution_map_report=report or '')).exists()
+    return 'python manage.py import_pollution_map' if unfetched else 'python manage.py import_pollution_map --refresh'
+
+
+def pollution_map():
+    """import_pollution_map has fetched every facility for the newest release (it resumes where it stopped)."""
+    command = 'import_pollution_map'
+    stamp, report = _pollution_map_report()
+    fix = 'python manage.py import_pollution_map'
+    fetchable = pollution_map_importer.fetchable(Facility.objects)
+    total = fetchable.count()
+    done = fetchable.filter(pollution_map_report=report).count() if report else 0
+    found = f'{done:,}/{total:,} facilities fetched for {report or "no release"}; {_stamped(stamp)}'
     if not done:
         return Step(command, MISSING, found, fix)
     if done < total:
@@ -142,7 +155,8 @@ def _figure(rho):
 def pollution_map_year(year):
     """The year's PM2.5 coverage by county, and how well CARB's own scores rank facilities like our toxic weights do."""
     counts = _by_county(EmissionsRecord.objects.filter(year=year, pm25__isnull=False), 'facility__county')
-    step = _county_step(f'  PM2.5 {year}', counts, 'records with PM2.5', 'python manage.py import_pollution_map')
+    _, report = _pollution_map_report()
+    step = _county_step(f'  PM2.5 {year}', counts, 'records with PM2.5', _pollution_map_fix(report))
     if step.status == MISSING:
         return step
     agreement = pollution_map_importer.year_agreement(year)

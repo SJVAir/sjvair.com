@@ -15,6 +15,7 @@ from django.urls import reverse
 
 from camp.apps.emissions import cepam, stats, views
 from camp.apps.emissions.models import CountyInventory, EmissionsRecord, Facility, ToxicPollutant
+from camp.apps.emissions.tests import publish_pm25
 from camp.apps.regions.models import Region
 
 
@@ -33,6 +34,7 @@ class ViewTestCase(TestCase):
 
     def setUp(self):
         cache.clear()
+        publish_pm25()
         self.plant = Facility.objects.get(name='TEST PLANT')
         self.cement = Facility.objects.get(name='TEST CEMENT')
 

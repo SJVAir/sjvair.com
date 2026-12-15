@@ -6,6 +6,7 @@ from django.test import SimpleTestCase, TestCase
 from camp.apps.emissions import cepam, stats
 from camp.apps.emissions.models import CountyInventory, EmissionsRecord, Facility, ToxicPollutant
 from camp.apps.emissions.pollutants import CRITERIA, NH3, POLLUTANTS, PRECURSORS, get_pollutant
+from camp.apps.emissions.tests import publish_pm25
 from camp.apps.regions.models import Region
 
 
@@ -22,6 +23,7 @@ class StatsTestCase(TestCase):
 
     def setUp(self):
         cache.clear()
+        publish_pm25()
         self.fresno = Region.objects.get(type=Region.Type.COUNTY, slug='fresno')
         self.kern = Region.objects.get(type=Region.Type.COUNTY, slug='kern')
         self.plant = Facility.objects.get(name='TEST PLANT')

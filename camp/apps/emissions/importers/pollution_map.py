@@ -10,11 +10,12 @@ nothing.
 
 Etiquette: one request a second at most, only facilities we already hold, and
 once a year when CARB publishes. The report prefix (`a24_cei_facems_geoid`)
-changes with each release, so `discover_report` reads the current one off the
-map page and `PINNED_REPORT` is the fallback.
+changes with each release, so `find_report` reads the current one off the map
+page (the import command's `--report` names it when the page can't be read).
 
 The body isn't strict JSON; `parse_response` tolerates leading-dot numbers
-(`.716`) and PHP-escaped apostrophes (`\'`).
+(`.716`), PHP-escaped apostrophes (`\'`) and raw control characters in strings,
+and refuses NaN and Infinity.
 """
 
 import json
@@ -29,7 +30,6 @@ from camp.apps.emissions.importers import ceidars
 
 MAP_URL = 'https://www.arb.ca.gov/carbapps/pollution-map/'
 ENDPOINT = 'https://www.arb.ca.gov/app/json/json03.php'
-PINNED_REPORT = 'a24_cei_facems_geoid'
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
 }
@@ -41,11 +41,14 @@ BACKOFF = (5, 15, 45, 135)
 MAX_RETRY_AFTER = 600
 
 REPORT_RE = re.compile(r'rpt=(a\d{2}_cei_facems_geoid)')
+REPORT_NAME_RE = re.compile(r'a\d{2}_cei_facems_geoid')
 # A string literal (left alone) or a number with a leading dot (`.716`, `-.5`).
 LEADING_DOT_RE = re.compile(r'"(?:[^"\\]|\\.)*"|(?<![\w.])(-?)\.(\d)')
 
 # PHP escapes apostrophes inside strings (`"Reno\'S Mart"`), which JSON forbids.
-ESCAPED_QUOTE_RE = re.compile(r"(?<!\\)\\'")
+# Backslashes before it come in pairs (an escaped backslash is two); a pair is
+# kept and does not escape the apostrophe.
+ESCAPED_QUOTE_RE = re.compile(r"(?<!\\)((?:\\\\)*)\\'")
 
 
 class ReportError(Exception):
@@ -57,12 +60,12 @@ class FetchError(Exception):
 
 
 def discover_report(html):
-    """The last active `rpt=aNN_cei_facems_geoid` on the map page, or None."""
+    """The highest active `rpt=aNN_cei_facems_geoid` on the map page, or None."""
     html = re.sub(r'<!--.*?-->', '', html, flags=re.S)
     html = re.sub(r'/\*.*?\*/', '', html, flags=re.S)
     lines = [line for line in html.splitlines() if not line.strip().startswith('//')]
     found = REPORT_RE.findall('\n'.join(lines))
-    return found[-1] if found else None
+    return max(found) if found else None
 
 
 def geoid(facility):
@@ -83,6 +86,10 @@ def _fix_leading_dots(match):
     return f'{match.group(1)}0.{match.group(2)}'
 
 
+def _refuse_constant(name):
+    raise ValueError(f'{name} is not a number')
+
+
 def parse_response(text):
     """One dict per data row, keyed by the header; numbers are Decimal, null is None."""
     body = text.strip()
@@ -93,10 +100,10 @@ def parse_response(text):
         body = body[:-1].rstrip()
     if body.endswith(')'):
         body = body[:-1]
-    body = ESCAPED_QUOTE_RE.sub("'", body)
+    body = ESCAPED_QUOTE_RE.sub(r"\1'", body)
     body = LEADING_DOT_RE.sub(_fix_leading_dots, body)
     try:
-        table = json.loads(body, parse_float=Decimal)
+        table = json.loads(body, parse_float=Decimal, parse_constant=_refuse_constant, strict=False)
     except ValueError as error:
         raise ReportError(f'unparseable response: {error}') from error
     if not isinstance(table, list) or not table or not isinstance(table[0], list):
@@ -117,9 +124,8 @@ def _retry_after(response):
         return 0
 
 
-def fetch_facility(geoid, report):
-    """Every year CARB holds for one facility. Retries 429, 5xx and connection errors."""
-    url = facility_url(geoid, report)
+def _get(url, label):
+    """GET `url`, retrying 429, 5xx and connection errors with BACKOFF; the 200 response, else FetchError."""
     for attempt in range(len(BACKOFF) + 1):
         try:
             response = requests.get(url, headers=HEADERS, timeout=60)
@@ -128,14 +134,37 @@ def fetch_facility(geoid, report):
             retry_after = 0
         else:
             if response.status_code == 200:
-                return parse_response(response.text)
+                return response
             failure = f'HTTP {response.status_code}'
             if response.status_code != 429 and response.status_code < 500:
-                raise FetchError(f'{geoid}: {failure}')
+                raise FetchError(f'{label}: {failure}')
             retry_after = _retry_after(response)
         if attempt == len(BACKOFF):
-            raise FetchError(f'{geoid}: gave up after {attempt + 1} tries ({failure})')
+            raise FetchError(f'{label}: gave up after {attempt + 1} tries ({failure})')
         time.sleep(max(BACKOFF[attempt], retry_after))
+
+
+def fetch_facility(geoid, report):
+    """Every year CARB holds for one facility. Retries 429, 5xx and connection errors."""
+    return parse_response(_get(facility_url(geoid, report), geoid).text)
+
+
+def find_report():
+    """The current release named on the map page (FetchError when it can't be read, None when it names no active one)."""
+    return discover_report(_get(MAP_URL, 'map page').text)
+
+
+def newest_stored_report():
+    """The highest `Facility.pollution_map_report` stored, or None."""
+    from camp.apps.emissions.models import Facility
+
+    reports = Facility.objects.exclude(pollution_map_report='').values_list('pollution_map_report', flat=True).distinct()
+    return max(reports, default=None)
+
+
+def fetchable(queryset):
+    """The facilities whose air district has a basin code, so a geoid: the ones the crawl can fetch."""
+    return queryset.filter(air_district__external_id__in=ceidars.AIR_BASINS)
 
 
 def _average_ranks(values):

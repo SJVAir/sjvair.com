@@ -25,7 +25,9 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce, Lower
 
 from camp.apps.emissions import cepam
-from camp.apps.emissions.models import MINOR_SOURCE_SIC_CODES, CountyInventory, EmissionsRecord, Facility, ToxicEmission, ToxicPollutant
+from camp.apps.emissions.models import (
+    MINOR_SOURCE_SIC_CODES, CountyInventory, EmissionsRecord, Facility, SourceImport, ToxicEmission, ToxicPollutant,
+)
 from camp.apps.emissions.pollutants import (
     CRITERIA, DEFAULT_CRITERIA, DEFAULT_CRITERIA_FALLBACK, DEFAULT_TOXIC, LBS_PER_TON, LEGACY_TOXIC_KEYS, NH3, POLLUTANTS, PRECURSORS, WEIGHTED, Pollutant,
     toxic_pollutant,
@@ -151,14 +153,30 @@ def latest_year():
     return years[-1] if years else None
 
 
+def pm25_published():
+    """
+    Whether a full import_pollution_map crawl has finished: every facility
+    fetched for one CARB release (the run stamps `complete` in its
+    SourceImport notes; --limit, --facility and early stops never do).
+    Cached under the generation, so the finishing run's clear_caches() retires it.
+    """
+    from camp.apps.emissions.importers import pollution_map
+
+    return cache.get_or_set(
+        f'{prefix()}:pm25-published',
+        lambda: SourceImport.objects.filter(source=pollution_map.SOURCE, notes__complete=True).exists(),
+        CACHE_TIMEOUT,
+    )
+
+
 def default_criteria(year):
     """
     The criteria pollutant a page shows when none is requested: PM2.5 once
-    `year` has any PM2.5 estimate, NOx until then (the PM2.5 crawl fills the
-    column after the import, and an empty default view helps no one). Cached
-    under the generation, so an import retires it.
+    the PM2.5 crawl has finished (`pm25_published`) and `year` has a PM2.5
+    estimate, NOx until then (a half-filled default view helps no one).
+    Cached under the generation, so an import retires it.
     """
-    if year is None:
+    if year is None or not pm25_published():
         return DEFAULT_CRITERIA_FALLBACK
     has_pm25 = cache.get_or_set(
         f'{prefix()}:has-pm25:{year}',

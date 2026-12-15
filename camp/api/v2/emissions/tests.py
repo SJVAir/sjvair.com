@@ -11,6 +11,7 @@ from django.urls import reverse
 from camp.apps.emissions import areas, dairies, methane, wells
 from camp.apps.emissions.importers import carbonmapper
 from camp.apps.emissions.models import DairyHerd, Digester, EmissionsRecord, Facility, MethanePlume, MethaneSource, ToxicEmission, ToxicPollutant, Well
+from camp.apps.emissions.tests import publish_pm25
 from camp.apps.emissions.tests.test_areas import AROUND_PLANT, make
 from camp.apps.emissions.tests.test_carbonmapper import NEAR_BOTH, SAMPLE_PNG, plume_item, row
 from camp.apps.emissions.tests.test_dairies import IN_KERN, dairy_inventory, make_dairies, set_city
@@ -112,6 +113,7 @@ class FacilityGeoJSONTests(TestCase):
 
     def setUp(self):
         cache.clear()
+        publish_pm25()
 
     def features(self, **params):
         response = self.client.get(reverse('api:v2:emissions:geojson'), params)
@@ -259,6 +261,7 @@ class AreaValuesEndpointTests(TestCase):
 
     def setUp(self):
         cache.clear()
+        publish_pm25()
 
     def test_county_values(self):
         response = self.client.get(reverse('api:v2:emissions:areas'), {'level': 'county', 'year': '2024'})

@@ -38,7 +38,17 @@ class AuditTests(TestCase):
 
     def test_pollution_map_missing_without_any_fetch(self):
         step = self.steps()['import_pollution_map']
-        assert step.status == audit.MISSING and 'a24_cei_facems_geoid' in step.found
+        assert step.status == audit.MISSING and '0/3 facilities fetched for no release' in step.found
+
+    def test_the_year_step_suggests_the_bare_command_only_while_facilities_are_unfetched(self):
+        EmissionsRecord.objects.update(pm25=None)
+        report = 'a24_cei_facems_geoid'
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report})
+        Facility.objects.filter(pk=1).update(pollution_map_report=report)
+        assert self.steps()['  PM2.5 2024'].fix == 'python manage.py import_pollution_map'
+        Facility.objects.update(pollution_map_report=report)
+        step = self.steps()['  PM2.5 2024']
+        assert step.status == audit.MISSING and step.fix == 'python manage.py import_pollution_map --refresh'
 
     def test_pollution_map_year_reports_rank_agreement(self):
         EmissionsRecord.objects.filter(year=2024).update(pm25=1)

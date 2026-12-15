@@ -212,11 +212,15 @@ class Command(BaseCommand):
                 if all(v is None for v in emissions_data.values()):
                     continue
 
-                EmissionsRecord.objects.update_or_create(
+                _, record_created = EmissionsRecord.objects.update_or_create(
                     facility=facility,
                     year=year,
                     defaults=emissions_data,
                 )
+                if record_created and facility.pollution_map_report:
+                    # A record the PM2.5 crawl never saw: unmark the facility so the next
+                    # import_pollution_map run fetches it again (and fills the new year).
+                    Facility.objects.filter(pk=facility.pk).update(pollution_map_report='')
                 record_count += 1
 
             elapsed = time.monotonic() - county_start

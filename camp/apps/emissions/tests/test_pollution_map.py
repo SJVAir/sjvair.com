@@ -4,6 +4,7 @@ from decimal import Decimal
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
@@ -13,6 +14,7 @@ import pytest
 from camp.apps.emissions.importers import pollution_map
 from camp.apps.emissions import stats
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport
+from camp.apps.regions.models import Region
 
 HEADER = (
     '["FAC_ID","YEAR","CO","CON","FACID","AB","ABN","DIS","DISN","FNAME","FSTREET","FCITY","FZIP","LAT","LON",'
@@ -77,6 +79,22 @@ class ClientTests(TestCase):
     def test_php_escaped_apostrophe_is_accepted(self):
         rows = pollution_map.parse_response(BODY.replace('"Four Bar C Farms Inc"', '"Reno\\\'S Mega Mart"'))
         assert rows[0]['FNAME'] == "Reno'S Mega Mart"
+
+    def test_raw_control_characters_in_a_name_are_accepted(self):
+        rows = pollution_map.parse_response(BODY.replace('"Four Bar C Farms Inc"', '"Four\tBar\nFarms"'))
+        assert rows[0]['FNAME'] == 'Four\tBar\nFarms'
+
+    def test_escaped_backslashes_come_in_pairs(self):
+        # An escaped backslash followed by an escaped apostrophe, and a name ending in an escaped backslash.
+        rows = pollution_map.parse_response(BODY.replace('"Four Bar C Farms Inc"', r'"A\\\'s"', 1))
+        assert rows[0]['FNAME'] == "A\\'s"
+        rows = pollution_map.parse_response(BODY.replace('"Four Bar C Farms Inc"', r'"Path\\"', 1))
+        assert rows[0]['FNAME'] == 'Path\\'
+
+    def test_nan_and_infinity_are_report_errors(self):
+        for constant in ('NaN', 'Infinity', '-Infinity'):
+            with pytest.raises(pollution_map.ReportError):
+                pollution_map.parse_response(BODY.replace('.074', constant, 1))
 
     def test_broken_body_is_a_report_error(self):
         for text in (BROKEN, '<html>error</html>', '([["YEAR","CO"]]);'):
@@ -160,6 +178,7 @@ class ImportCommandTests(TestCase):
 
     def setUp(self):
         self.index = INDEX
+        self.map_failures = 0
         self.statuses = {}
         self.requests = []
         self.specs = {
@@ -194,6 +213,9 @@ class ImportCommandTests(TestCase):
     def fake_get(self, url, headers=None, timeout=None):
         self.requests.append(url)
         if url == pollution_map.MAP_URL:
+            if self.map_failures:
+                self.map_failures -= 1
+                return MagicMock(status_code=503, text='', headers={})
             return MagicMock(status_code=200, text=self.index, headers={})
         geoid = url.split('geoid=%27')[1].split('%27')[0]
         status = self.statuses.get(geoid, 200)
@@ -224,7 +246,7 @@ class ImportCommandTests(TestCase):
 
     def test_output_summary(self):
         out = self.run_command()
-        assert 'a24_cei_facems_geoid: 3 facilities fetched (1 not at CARB, 0 failed, 0 without an air basin)' in out
+        assert 'a24_cei_facems_geoid: 3 facilities fetched (1 not at CARB, 0 kept as they were, 0 failed, 0 without an air basin)' in out
         assert '0 PM mismatches; 0 left' in out
         assert 'rank agreement with CARB' in out
 
@@ -314,21 +336,23 @@ class ImportCommandTests(TestCase):
         assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
         assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 1
 
-    def test_sigterm_handler_is_installed_for_the_run_and_restored(self):
-        before = signal.getsignal(signal.SIGTERM)
-        seen = []
+    def test_stop_signal_handlers_are_installed_for_the_run_and_restored(self):
+        before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
+        seen = {}
         original = pollution_map.discover_report
 
         def spy(text):
-            seen.append(signal.getsignal(signal.SIGTERM))
+            seen.update({number: signal.getsignal(number) for number in before})
             return original(text)
 
         with patch.object(pollution_map, 'discover_report', side_effect=spy):
             self.run_command()
-        assert seen and seen[0] is not before
-        with pytest.raises(SystemExit):
-            seen[0](signal.SIGTERM, None)
-        assert signal.getsignal(signal.SIGTERM) == before
+        for number, handler in seen.items():
+            assert handler is not before[number]
+            with pytest.raises(SystemExit):
+                handler(number, None)
+        assert set(seen) == set(before)
+        assert {number: signal.getsignal(number) for number in before} == before
 
     def test_stops_after_consecutive_failures(self):
         plant = Facility.objects.get(pk=1)
@@ -344,15 +368,57 @@ class ImportCommandTests(TestCase):
         assert stats.generation() == before + 1
         assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
 
-    def test_pinned_report_when_the_page_has_none(self):
+    def test_a_page_with_no_active_report_is_a_command_error(self):
         self.index = '<html>\n// rpt=a24_cei_facems_geoid\n</html>'
-        out = self.run_command()
-        assert 'pinned' in out and 'rpt=a24_cei_facems_geoid' in self.requested_urls()[-1]
+        with pytest.raises(CommandError, match='--report'):
+            self.run_command()
+        assert self.facility_requests() == []
 
-    def test_newer_report_on_the_page_is_used_and_noted(self):
+    def test_report_option_names_the_release_without_the_page(self):
+        self.index = '<html></html>'
+        self.run_command(report='a24_cei_facems_geoid')
+        assert pollution_map.MAP_URL not in self.requested_urls()
+        assert 'rpt=a24_cei_facems_geoid' in self.requested_urls()[-1]
+
+    def test_report_option_must_look_like_a_report(self):
+        with pytest.raises(CommandError, match='--report'):
+            self.run_command(report='nope')
+
+    def test_the_highest_active_report_on_the_page_is_used(self):
+        self.index = "<html>var a = 'rpt=a25_cei_facems_geoid'; var b = 'rpt=a24_cei_facems_geoid';</html>"
+        self.run_command()
+        assert 'rpt=a25_cei_facems_geoid' in self.requested_urls()[-1]
+
+    def test_the_map_page_is_retried_like_a_facility(self):
+        self.map_failures = 2
+        self.run_command()
+        waits = [call.args[0] for call in pollution_map.time.sleep.call_args_list]
+        assert waits[:2] == [5, 15]
+        assert self.requested_urls().count(pollution_map.MAP_URL) == 3
+
+    def test_an_unreadable_map_page_is_a_command_error_not_a_pinned_report(self):
+        self.map_failures = 99
+        with pytest.raises(CommandError, match='--report'):
+            self.run_command()
+        assert self.facility_requests() == []
+        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+
+    def test_an_older_report_than_the_stored_one_is_refused(self):
+        Facility.objects.filter(pk=1).update(pollution_map_report='a25_cei_facems_geoid')
+        before = EmissionsRecord.objects.get(facility_id=1, year=2024).pm25
+        with pytest.raises(CommandError, match='older'):
+            self.run_command()  # the page names a24
+        with pytest.raises(CommandError, match='older'):
+            self.run_command(report='a24_cei_facems_geoid', refresh=True)
+        assert self.facility_requests() == []
+        assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == before
+
+    def test_a_newer_report_than_the_stored_one_fetches_everything_again(self):
+        self.run_command()
         self.index = "<html>var u = 'rpt=a25_cei_facems_geoid';</html>"
-        out = self.run_command()
-        assert 'update PINNED_REPORT' in out and 'rpt=a25_cei_facems_geoid' in self.requested_urls()[-1]
+        self.requests.clear()
+        self.run_command()
+        assert sorted(self.facility_requests()) == ['10_SJV_SJU_1', '15_MD_KER_2', '15_SJV_SJU_2']
 
     def test_facility_option_and_pause(self):
         plant = Facility.objects.get(pk=1)
@@ -378,3 +444,122 @@ class ImportCommandTests(TestCase):
         before = stats.generation()
         self.run_command()
         assert stats.generation() == before + 1
+
+    def run_to_the_end(self, **options):
+        cache.clear()
+        self.run_command(**options)
+        cache.clear()
+        return SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
+
+    def test_a_full_crawl_publishes_pm25_as_the_default(self):
+        # The fixture's 2024 records already carry PM2.5, which alone must not flip the default.
+        cache.clear()
+        assert stats.default_criteria(2024) == 'nox'
+        notes = self.run_to_the_end()
+        assert notes['complete'] is True and notes['remaining'] == 0
+        assert stats.default_criteria(2024) == 'pm25'
+
+    def test_a_year_without_pm25_stays_on_nox_after_a_full_crawl(self):
+        self.specs['10_SJV_SJU_1'] = [spec for spec in self.specs['10_SJV_SJU_1'] if spec[4] != 2023]
+        for geoid in self.specs:
+            self.bodies[geoid] = self.body_for(geoid)
+        self.run_to_the_end()
+        EmissionsRecord.objects.filter(year=2023).update(pm25=None)
+        cache.clear()
+        assert stats.default_criteria(2023) == 'nox' and stats.default_criteria(2024) == 'pm25'
+
+    def test_limit_and_facility_runs_never_publish(self):
+        for options in ({'limit': 1}, {'facility': [Facility.objects.get(pk=1).sqid]}):
+            SourceImport.objects.all().delete()
+            Facility.objects.update(pollution_map_report='')
+            notes = self.run_to_the_end(**options)
+            assert notes['complete'] is False
+            assert stats.default_criteria(2024) == 'nox', options
+
+    def test_a_run_that_leaves_facilities_unfetched_never_publishes(self):
+        self.statuses['15_SJV_SJU_2'] = 500
+        notes = self.run_to_the_end()
+        assert notes['complete'] is False and notes['remaining'] == 1
+        assert stats.default_criteria(2024) == 'nox'
+
+    def test_a_stopped_run_never_publishes(self):
+        plant = Facility.objects.get(pk=1)
+        for facid in range(100, 112):
+            Facility.objects.create(
+                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
+                metadata_year=2024, point=plant.point,
+            )
+            self.statuses[f'10_SJV_SJU_{facid}'] = 500
+        with pytest.raises(CommandError):
+            self.run_command()
+        cache.clear()
+        assert stats.default_criteria(2024) == 'nox'
+
+    def test_facilities_without_an_air_basin_do_not_block_a_full_crawl(self):
+        plant = Facility.objects.get(pk=1)
+        odd = Region.objects.create(name='Odd APCD', slug='odd-apcd', type=Region.Type.AIR_DISTRICT, external_id='ZZZ')
+        Facility.objects.create(name='ODD', county_code=10, air_district=odd, facid=500, metadata_year=2024, point=plant.point)
+        notes = self.run_to_the_end()
+        assert notes['complete'] is True and notes['no_basin'] == 1 and notes['remaining'] == 0
+
+    def test_limit_zero_fetches_nothing_and_negative_is_an_error(self):
+        self.run_command(limit=0)
+        assert self.facility_requests() == []
+        assert not Facility.objects.exclude(pollution_map_report='').exists()
+        with pytest.raises(CommandError, match='--limit'):
+            self.run_command(limit=-1)
+
+    def test_a_facility_with_a_validation_or_database_error_fails_alone(self):
+        from django.core.exceptions import ValidationError
+        from django.db import DatabaseError
+
+        for error in (ValidationError('bad value'), DatabaseError('boom')):
+            Facility.objects.update(pollution_map_report='')
+            original = EmissionsRecord.objects.bulk_update
+            calls = []
+
+            def flaky(*args, **kwargs):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise error
+                return original(*args, **kwargs)
+
+            with patch.object(type(EmissionsRecord.objects), 'bulk_update', side_effect=flaky):
+                self.run_command()
+            notes = SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
+            assert notes['failed'] == 1 and notes['fetched'] == 2, error
+            assert Facility.objects.exclude(pollution_map_report='').count() == 2
+
+    def test_the_first_facilities_failing_to_parse_do_not_condemn_the_report(self):
+        self.bodies['10_SJV_SJU_1'] = BROKEN
+        self.bodies['15_SJV_SJU_2'] = BROKEN
+        self.run_command()
+        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
+        assert notes['failed'] == 2 and notes['fetched'] == 1
+        assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
+
+    def test_an_empty_response_keeps_values_the_facility_already_has(self):
+        self.run_command()
+        self.bodies['10_SJV_SJU_1'] = EMPTY
+        cache.clear()
+        self.run_command(refresh=True)
+        assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == Decimal('0.9')
+        assert EmissionsRecord.objects.get(facility_id=1, year=2024).carb_cancer_score is not None
+        notes = SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
+        assert notes['kept'] == 1 and notes['not_found'] == 2
+
+    def test_an_empty_response_for_a_facility_with_nothing_marks_it_fetched(self):
+        self.run_command()
+        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
+        assert notes['kept'] == 0 and Facility.objects.get(pk=2).pollution_map_report == 'a24_cei_facems_geoid'
+
+    def test_stops_after_consecutive_empty_responses(self):
+        plant = Facility.objects.get(pk=1)
+        for facid in range(100, 130):
+            Facility.objects.create(
+                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
+                metadata_year=2024, point=plant.point,
+            )
+        with pytest.raises(CommandError, match='25 empty responses in a row'):
+            self.run_command()
+        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
