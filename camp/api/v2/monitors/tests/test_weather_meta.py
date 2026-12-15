@@ -19,7 +19,7 @@ EXPECTED = {
         ('dry', 'Dry', 20, 40, '#dfc27d'),
         ('comfortable', 'Comfortable', 40, 60, '#cfe3d4'),
         ('humid', 'Humid', 60, 80, '#80cdc1'),
-        ('very-humid', 'Very humid', 80, None, '#018571'),
+        ('very-humid', 'Very humid', 80, None, '#016c5f'),
     ],
     'dewpoint': [
         ('very-dry', 'Very dry', None, 40, '#dfc27d'),

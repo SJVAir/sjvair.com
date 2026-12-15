@@ -125,7 +125,7 @@ when reviewing.
 | `dry` | Dry | 20 | 40 | `#dfc27d` |
 | `comfortable` | Comfortable | 40 | 60 | `#cfe3d4` |
 | `humid` | Humid | 60 | 80 | `#80cdc1` |
-| `very-humid` | Very humid | 80 | null | `#018571` |
+| `very-humid` | Very humid | 80 | null | `#016c5f` |
 
 **`dewpoint`** (°F, "Dew Point"), after the National Weather Service's comfort guidance (the
 builder confirms the NWS page and its wording, and sets `source` to it):

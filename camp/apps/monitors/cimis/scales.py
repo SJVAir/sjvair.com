@@ -41,7 +41,7 @@ _HUMIDITY = [
     ('dry', _('Dry'), 20, 40, '#dfc27d', _('Dry air, though usually comfortable.')),
     ('comfortable', _('Comfortable'), 40, 60, '#cfe3d4', _('A comfortable level for most people.')),
     ('humid', _('Humid'), 60, 80, '#80cdc1', _('Humid; the air feels damp.')),
-    ('very-humid', _('Very humid'), 80, None, '#018571', _('Very humid; the air feels heavy and sweat dries slowly.')),
+    ('very-humid', _('Very humid'), 80, None, '#016c5f', _('Very humid; the air feels heavy and sweat dries slowly.')),
 ]
 
 # The 55 and 65 cuts and the sticky and oppressive wording follow the NWS page. The 40 split
