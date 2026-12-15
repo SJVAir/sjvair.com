@@ -1,8 +1,6 @@
 # HPI for the dashboard: catalog, meta, values and tract names — design
 
-Status: draft, 2026-12-15. **The entry type ids and the field texts below need the user's review
-before the PR opens** (ids are permanent once in production; the texts are read by every dashboard
-view). Stacked on #365 (`feature/hpi`, dmpayton): branch `feature/hpi-dashboard` from
+Status: the user approved the entry type ids and the field texts on 2026-12-15. Stacked on #365 (`feature/hpi`, dmpayton): branch `feature/hpi-dashboard` from
 `origin/feature/hpi`, PR with base `feature/hpi`; never merged while that's its base.
 
 The overall design, approved by the user on 2026-12-15, is data-dashboard's
