@@ -1,10 +1,12 @@
+from decimal import Decimal
+
 from django.contrib.gis.geos import Point
 from django.core.cache import cache
 from django.http import QueryDict
 from django.test import SimpleTestCase, TestCase
 
 from camp.apps.emissions import cepam, stats
-from camp.apps.emissions.models import CountyInventory, EmissionsRecord, Facility, ToxicPollutant
+from camp.apps.emissions.models import CountyInventory, EmissionsRecord, Facility, SourceImport, ToxicPollutant
 from camp.apps.emissions.pollutants import CRITERIA, NH3, POLLUTANTS, PRECURSORS
 from camp.apps.emissions.tests import publish_pm25
 from camp.apps.regions.models import Region
@@ -478,3 +480,29 @@ class NoEstimateYearTests(StatsTestCase):
         assert year_change(stats.by_year(scope(pollutant='pm25')), 2024) == ''
         assert year_change([{'year': 2023, 'value': None}, {'year': 2024, 'value': 3.0}], 2024) == ''
         assert year_change([{'year': 2023, 'value': 4.0}, {'year': 2024, 'value': 3.0}], 2024) == 'down 25% from 2023'
+
+
+class PublishedThroughTests(TestCase):
+    fixtures = ['regions.yaml', 'emissions.yaml']
+
+    def setUp(self):
+        cache.clear()
+        # A new year whose crawl is under way: some PM2.5 already.
+        EmissionsRecord.objects.create(facility=Facility.objects.get(name='TEST PLANT'), year=2025, pm25=Decimal('1.0'))
+
+    def test_a_year_after_the_last_finished_crawl_stays_on_nox(self):
+        publish_pm25('a24_cei_facems_geoid', last_year=2024)
+        cache.clear()
+        assert stats.default_criteria(2024) == 'pm25'
+        assert stats.default_criteria(2025) == 'nox'
+
+    def test_the_next_finished_crawl_covers_the_new_year(self):
+        publish_pm25('a24_cei_facems_geoid', last_year=2024)
+        publish_pm25('a25_cei_facems_geoid', last_year=2025)
+        cache.clear()
+        assert stats.default_criteria(2024) == 'pm25' and stats.default_criteria(2025) == 'pm25'
+
+    def test_a_complete_import_without_last_year_covers_no_year(self):
+        SourceImport.objects.create(source='pollution-map', version='a24', notes={'complete': True})
+        cache.clear()
+        assert stats.default_criteria(2024) == 'nox'

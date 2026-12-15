@@ -456,7 +456,7 @@ class ImportCommandTests(TestCase):
         cache.clear()
         assert stats.default_criteria(2024) == 'nox'
         notes = self.run_to_the_end()
-        assert notes['complete'] is True and notes['remaining'] == 0
+        assert notes['complete'] is True and notes['remaining'] == 0 and notes['last_year'] == 2024
         assert stats.default_criteria(2024) == 'pm25'
 
     def test_a_year_without_pm25_stays_on_nox_after_a_full_crawl(self):

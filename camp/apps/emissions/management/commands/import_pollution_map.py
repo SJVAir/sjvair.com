@@ -220,9 +220,11 @@ class Command(BaseCommand):
             figures = pollution_map.year_agreement(year)
             agreement = {'year': year, **{name: list(value) for name, value in figures.items()}}
 
+        # The newest year with PM2.5 now: a default for later years waits for the next full crawl.
+        last_year = EmissionsRecord.objects.filter(pm25__isnull=False).aggregate(year=Max('year'))['year'] if complete else None
         SourceImport.objects.create(
             source=pollution_map.SOURCE, version=report,
-            notes={**counts, 'report': report, 'remaining': remaining, 'complete': complete, 'agreement': agreement},
+            notes={**counts, 'report': report, 'remaining': remaining, 'complete': complete, 'last_year': last_year, 'agreement': agreement},
         )
         if counts['fetched'] or complete:
             stats.clear_caches()

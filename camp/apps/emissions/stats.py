@@ -153,30 +153,30 @@ def latest_year():
     return years[-1] if years else None
 
 
-def pm25_published():
+def pm25_published_through():
     """
-    Whether a full import_pollution_map crawl has finished: every facility
-    fetched for one CARB release (the run stamps `complete` in its
-    SourceImport notes; --limit, --facility and early stops never do).
+    The newest year a finished full import_pollution_map crawl covered, or 0.
+    A finishing run stamps `complete` and `last_year` (the newest year with a
+    PM2.5 value then) in its SourceImport notes; --limit, --facility and early
+    stops never do. A complete import without `last_year` covers no year.
     Cached under the generation, so the finishing run's clear_caches() retires it.
     """
     from camp.apps.emissions.importers import pollution_map
 
-    return cache.get_or_set(
-        f'{prefix()}:pm25-published',
-        lambda: SourceImport.objects.filter(source=pollution_map.SOURCE, notes__complete=True).exists(),
-        CACHE_TIMEOUT,
-    )
+    def compute():
+        notes = SourceImport.objects.filter(source=pollution_map.SOURCE, notes__complete=True).values_list('notes', flat=True)
+        return max((n.get('last_year') or 0 for n in notes), default=0)
+    return cache.get_or_set(f'{prefix()}:pm25-published-through', compute, CACHE_TIMEOUT)
 
 
 def default_criteria(year):
     """
-    The criteria pollutant a page shows when none is requested: PM2.5 once
-    the PM2.5 crawl has finished (`pm25_published`) and `year` has a PM2.5
-    estimate, NOx until then (a half-filled default view helps no one).
-    Cached under the generation, so an import retires it.
+    The criteria pollutant a page shows when none is requested: PM2.5 for a
+    year a finished crawl covered (`pm25_published_through`) that has a PM2.5
+    estimate, NOx otherwise -- so a new year's crawl in progress never shows
+    partial totals as the default. Cached under the generation.
     """
-    if year is None or not pm25_published():
+    if year is None or year > pm25_published_through():
         return DEFAULT_CRITERIA_FALLBACK
     has_pm25 = cache.get_or_set(
         f'{prefix()}:has-pm25:{year}',

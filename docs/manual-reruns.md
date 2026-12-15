@@ -59,7 +59,7 @@ heroku run -a <app> -- python manage.py audit_emissions_imports
 ```
 
 - Resumable: if the dyno is killed, run the same command again. It skips facilities already fetched for this report.
-- PM2.5 becomes the explorer's default for a year only after one run has fetched every facility for a release and the year has PM2.5. `--limit`, `--facility` and runs that stop early never do that.
+- PM2.5 becomes the explorer's default for a year only after one run has fetched every facility for a release, the run's newest PM2.5 year reaches that year (stamped as `last_year`), and the year has PM2.5. A new year stays on NOx until the next full run finishes. `--limit`, `--facility` and runs that stop early never do that.
 - A header-only response from CARB never wipes values a facility already has. Ten failures, or 25 empty responses, in a row stop the run: run it again to resume.
 - Flags: `--pause SECONDS` (default 1.0), `--refresh` (refetch all), `--limit N` (0 fetches nothing), `--facility <sqid>` (repeatable), `--report NAME` (the release, when the map page cannot be read).
 
