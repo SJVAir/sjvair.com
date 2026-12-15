@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from camp.api.v2.meta import catalog, coverage
 from camp.api.v2.meta.endpoints import CoverageEndpoint
+from camp.apps.emissions.models import EmissionsRecord
 from camp.apps.entries.models import PM10, PM25, Humidity, Temperature
 from camp.apps.hms.models import Fire
 from camp.apps.monitors.bam.models import BAM1022
@@ -272,6 +273,12 @@ class EmissionsSpanTests(TestCase):
     def test_facility_years_cover_whole_years(self):
         # emissions.yaml has inventory years 2023 and 2024.
         assert coverage.dataset_span('emissions', 'facility-nox') == {'first': date(2023, 1, 1), 'last': date(2024, 12, 31)}
+
+    def test_pm25_spans_only_the_years_with_an_estimate(self):
+        # The fixture's 2023 records have no PM2.5; 2024's do.
+        assert coverage.dataset_span('emissions', 'facility-pm25') == {'first': date(2024, 1, 1), 'last': date(2024, 12, 31)}
+        EmissionsRecord.objects.update(pm25=None)
+        assert coverage.dataset_span('emissions', 'facility-pm25') == {'first': None, 'last': None}
 
 
 class ValidationTests(CoverageTestCase):
