@@ -29,6 +29,7 @@ urlpatterns = [
     path('meta/', include('camp.api.v2.meta.urls', namespace='meta')),
     path('calibrations/', include('camp.api.v2.calibrations.urls', namespace='calibrations')),
     path('calenviroscreen/', include('camp.api.v2.ces.urls', namespace='ces')),
+    path('hpi/', include('camp.api.v2.hpi.urls', namespace='hpi')),
     path('calheatscore/', include('camp.api.v2.calheatscore.urls', namespace='calheatscore')),
     path('regions/', include('camp.api.v2.regions.urls', namespace='regions')),
     path('emissions/', include('camp.api.v2.emissions.urls', namespace='emissions')),

@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 from django import template
 from django.conf import settings
 from django.shortcuts import resolve_url
+from django.templatetags.static import static
 from django.template.loader import render_to_string
 from django.test import RequestFactory
 from django.urls import resolve, reverse
@@ -14,6 +15,7 @@ from resticus import generics
 
 from camp.api.middleware import MonitorAccessMiddleware
 from camp.utils.datafiles import datafile
+from camp.utils.mail.text import escape_markdown
 from camp.utils.test import get_response_data
 
 register = template.Library()
@@ -40,6 +42,37 @@ def domainify(url):
 def urlify(to, *args, **kwargs):
     ''' Convert a path into a full URL '''
     return settings.DOMAIN + resolve_url(to, *args, **kwargs)
+
+
+@register.simple_tag
+def absolute_static(path):
+    ''' A static file's full URL, for emails (STATIC_URL is relative in dev) '''
+    url = static(path)
+    if url.startswith('//'):
+        return f'https:{url}'
+    if url.startswith('http'):
+        return url
+    return settings.DOMAIN + url
+
+
+@register.simple_tag(takes_context=True)
+def email_block(context, template, **kwargs):
+    ''' A layout in a Markdown email that Markdown can't do. Renders `template`.html
+    for the HTML part and `template`.txt for the plain-text body (see
+    MarkdownEmailMessage); put it on a line of its own. Outside a Markdown email
+    it is just the text version. '''
+    html = render_to_string(f'{template}.html', kwargs)
+    text = render_to_string(f'{template}.txt', kwargs).strip()
+    blocks = context.get('email_blocks')
+    if blocks is None:
+        return text
+    return blocks.add(html.strip(), text)
+
+
+@register.filter
+def md_escape(value):
+    ''' User-written text in a Markdown email, as itself '''
+    return escape_markdown(value)
 
 
 @register.filter

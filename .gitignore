@@ -121,5 +121,5 @@ public/
 # Local, uncommitted Claude Code notes
 CLAUDE.local.md
 
-# Local SMS backend output
-tmp/sms/
+# Email previews
+tmp/

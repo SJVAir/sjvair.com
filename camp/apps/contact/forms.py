@@ -1,11 +1,9 @@
 from django import forms
-from django.conf import settings
-from django.core.mail import EmailMessage
-from django.template.loader import render_to_string
 
 from django_recaptcha.fields import ReCaptchaField
 from model_utils import Choices
 
+from camp.apps.contact.emails import ContactEmail
 from camp.utils.forms import VisibleReCaptchaV2Checkbox
 
 
@@ -28,17 +26,7 @@ class ContactForm(forms.Form):
     def send_email(self):
         assert self.is_valid()
 
-        subject = f"[SJVAir - {self.cleaned_data['topic']}] {self.cleaned_data['subject']}"
-        message = render_to_string('email/contact-form.md', self.cleaned_data)
-
-        email = EmailMessage(
-            subject=subject,
-            body=message,
-            to=settings.SJVAIR_CONTACT_EMAILS,
-            headers={
-                'Reply-To': self.cleaned_data['email']
-            },
-        )
-
-        email.send()
-        return email
+        # Queued: rendering and sending happen on a Huey task, so the context
+        # must pickle (the captcha token isn't needed in the email).
+        context = {key: value for key, value in self.cleaned_data.items() if key != 'captcha'}
+        ContactEmail.schedule(context=context, reply_to=[context['email']])

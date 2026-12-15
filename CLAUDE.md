@@ -26,6 +26,17 @@ Tests use `camp.settings.test` which runs Huey in immediate/synchronous mode and
 
 Tests use `django.test.TestCase` with setup in the test methods or setUp and pytest-style assert statements (`assert x` instead of `self.isX()`).
 
+## Email
+
+Emails are `MarkdownEmailMessage` subclasses (`camp/utils/mail`), one per email, in each app's `emails.py`
+(subject template, `template_name`, default recipients read from settings in `__init__`). Bodies are Markdown
+templates in `camp/templates/email/`: the Markdown source is the plain-text part and its rendering in the
+branded layout is the HTML part. Wrap any user-written text in `|md_escape`; use `{% email_block %}` for
+layout Markdown can't do (side-by-side boxes); links must be absolute (`|urlify`). Call `.send()` inside
+tasks and `.schedule()` (context must pickle) from request handlers, as the contact form does. Look at them with
+`docker compose run --rm web python manage.py preview_email` (writes `tmp/emails/`; add a sample to `SAMPLES`
+in `camp/apps/contact/management/commands/preview_email.py` for each new email).
+
 ## Pesticide Data Import
 
 PUR data and chemical enrichment must be imported in order. Each step depends on the previous.
@@ -59,6 +70,15 @@ docker compose run --rm web python manage.py import_carbtac
 Steps 2–4 are idempotent and safe to re-run. Re-running `import_pur` for a given year
 deletes and reimports that year's records. Run `import_comptox --phase search` first whenever
 new PUR years are added (new chemicals may appear); then re-run `equals` and `hazard`.
+
+## Healthy Places Index
+
+California Healthy Places Index 3.0 (PHASoCal), per census tract, in `camp.apps.hpi` (`HPI3`). The CSVs in
+`datafiles/hpi/` come from `scripts/hpi/convert.py`; rerun it only when PHASoCal publishes a new file.
+Import with `docker compose run --rm web python manage.py import_hpi --dry-run`, then without; it is idempotent
+(2010 from the original file, 2020 from HPI's crosswalk). API: `/api/2.0/hpi/3.0/` and
+`/api/2.0/hpi/3.0/<tract>/`, both with `?year=` (2010 or 2020, default 2020). Percentiles are 0-1 and higher means
+healthier, the opposite of CES. No catalog entry yet.
 
 ## SJVAPCD Forecast Setup
 
@@ -98,7 +118,11 @@ docker compose run --rm web python manage.py loaddata default-calibrations.yaml
 ```
 
 Re-run whenever the fixture changes. To publish a new pair, add a row to the
-fixture (blank `calibration` = default stage) and reload.
+fixture (blank `calibration` = default stage) and reload. This switch governs the default
+(air-quality) `current/`; `?dataset=weather` uses `ENTRY_CONFIG` instead.
+`camp/api/v2/monitors/tests/test_current_pin.py`'s `BaseCurrentData` is a frozen copy of the
+pre-`dataset` default path; a deliberate change to default `current/` output must update it in the
+same change.
 
 ## VOZbox PM Cleanup
 
@@ -259,7 +283,11 @@ zones are missing there; see SJVAPCD Forecast Setup).
   highest 8-hour averages", "Average of 24-hour averages"; `null` otherwise).
 - **Domain meta endpoints** (each a catalog `meta_url`): `calheatscore/meta/`, `hms/meta/` and
   `forecasts/meta/` return scales keyed by catalog entry-type id (forecasts also lists the
-  zones with their regions). `pesticides/meta/` lists `categories` (with `in_use`),
+  zones with their regions). `monitors/weather/meta/` returns weather `scales` keyed by entry-type id
+  from `camp/apps/monitors/cimis/scales.py` (temperature, humidity, dewpoint, windspeed and
+  precipitation, the last a day's total), plus `notes.siting`; it is the catalog's weather `meta_url`.
+  `monitors/meta/` stays scale-less for weather on purpose: scales there would add bands to the
+  dashboard's weather charts. `pesticides/meta/` lists `categories` (with `in_use`),
   `iarc_groups`, `methods` (the use records' G/A/F/O/none, not SprayDays' notice methods),
   `narrows` and `placeholder_chemicals`; it's both pesticide datasets' `meta_url`. It also serves
   `notes` (every health note in `datafiles/pesticide-health-notes.yaml`, keyed:
@@ -799,7 +827,7 @@ Two versioned REST APIs at `/api/1.0/` and `/api/2.0/`, built on `django-resticu
 
 - `GET /api/2.0/monitors/` — all monitors
 - `GET /api/2.0/monitors/{type}/closest/` — nearest monitors by lat/lon
-- `GET /api/2.0/monitors/{type}/current/` — monitors with recent healthy data
+- `GET /api/2.0/monitors/{type}/current/` — monitors with recent healthy data. `?dataset=` as on the monitor list: `air-quality` (default; shares the default cache entry) or `weather`, which lists CIMIS stations whose type produces the entry type, with the raw default-stage reading and no `DefaultCalibration` needed. Unknown or blank is a 400. The weather URLs are not prewarmed.
 - `GET /api/2.0/monitors/{type}/at/` — monitors with data as of a historical timestamp (`?timestamp=`, `?region=`, `?bbox=`)
 - `GET /api/2.0/monitors/{id}/entries/{type}/` — paginated entry list
 - `GET /api/2.0/monitors/{id}/entries/{type}.csv` — CSV export

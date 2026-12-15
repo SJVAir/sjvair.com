@@ -463,7 +463,7 @@ class HistoryTickStalenessTests(TestCase):
 
     @override_settings(
         EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
-        ADMINS=[('Test Admin', 'admin@example.com')],
+        ADMIN_EMAILS=['admin@example.com'],
     )
     def test_repeated_staleness_fails_the_job_and_resume_redispatches(self):
         self.job.consecutive_failures = 4

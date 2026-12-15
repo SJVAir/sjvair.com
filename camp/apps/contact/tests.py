@@ -1,4 +1,11 @@
-from django.test import TestCase
+from unittest.mock import patch
+
+from django.core import mail
+from django.test import TestCase, override_settings
+
+from django_recaptcha.fields import ReCaptchaField
+
+from camp.apps.contact.forms import ContactForm
 
 
 class SiteChromeTests(TestCase):
@@ -72,3 +79,52 @@ class AnnouncementBannerTests(TestCase):
     def test_other_pages_have_no_banner(self):
         html = self.client.get('/about/').content.decode()
         assert 'aria-label="Announcement"' not in html
+
+
+@override_settings(
+    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+    SJVAIR_CONTACT_EMAILS=['contact@example.com'],
+)
+class ContactEmailTests(TestCase):
+    def send(self, **overrides):
+        data = {
+            'name': 'Jane', 'email': 'jane@example.com', 'topic': 'Bug',
+            'subject': 'Map is blank', 'message': 'Hello there',
+        }
+        data.update(overrides)
+        form = ContactForm(data)
+        with patch.object(ReCaptchaField, 'validate'):
+            assert form.is_valid(), form.errors
+        form.send_email()
+
+    def test_recipients_reply_to_and_subject(self):
+        self.send()
+        message = mail.outbox[0]
+        assert message.to == ['contact@example.com']
+        assert message.reply_to == ['jane@example.com']
+        assert message.subject == '[SJVAir - Bug] Map is blank'
+        assert 'Hello there' in message.body
+        assert message.alternatives
+
+    def test_raw_html_and_quotes_stay_literal(self):
+        self.send(message='<b>bold</b> it\'s "quoted" & more')
+        message = mail.outbox[0]
+        html = message.alternatives[0][0]
+        assert '<b>bold</b>' not in html
+        assert '&lt;b&gt;bold&lt;/b&gt;' in html
+        assert '\\<b>bold\\</b> it\'s "quoted" & more' in message.body
+
+    def test_contact_message_markdown_is_escaped(self):
+        self.send(message='[click](http://evil.example) *hi*')
+        message = mail.outbox[0]
+        html = message.alternatives[0][0]
+        assert '<a href="http://evil.example"' not in html
+        assert '<em>' not in html
+        assert '\\[click\\](http://evil.example) \\*hi\\*' in message.body
+
+    def test_contact_message_autolink_is_escaped(self):
+        self.send(message='see <https://evil.example> now')
+        message = mail.outbox[0]
+        html = message.alternatives[0][0]
+        assert '<a href="https://evil.example"' not in html
+        assert '\\<https://evil.example>' in message.body

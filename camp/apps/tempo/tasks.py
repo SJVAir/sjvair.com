@@ -4,7 +4,6 @@ import requests
 import sentry_sdk
 
 from django.conf import settings
-from django.core.mail import send_mail
 from django.utils import timezone
 from django_huey import db_periodic_task
 from huey import crontab
@@ -12,6 +11,7 @@ from constance import config as constance_config
 
 from camp.utils.datetime import localtime
 
+from .emails import EarthdataTokenExpiryEmail
 from .models import Granule
 from .sync import sync_granule
 
@@ -93,12 +93,4 @@ def check_earthdata_token_expiry():
 
     days_left = (localtime(expires_at).date() - localtime().date()).days
     if days_left <= 10:
-        send_mail(
-            subject=f'TEMPO Earthdata token expires in {days_left} day{"s" if days_left != 1 else ""}',
-            message=(
-                'Run `heroku run python manage.py renew_earthdata_token` to renew it. '
-                'TEMPO ingestion will silently stop working once it expires.'
-            ),
-            from_email=settings.SERVER_EMAIL,
-            recipient_list=settings.TEMPO_ALERT_EMAILS,
-        )
+        EarthdataTokenExpiryEmail(context={'days_left': days_left}).send()

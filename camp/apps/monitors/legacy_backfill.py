@@ -172,25 +172,63 @@ def _source_fields(mapping):
     return [source]
 
 
-def find_missing_raw_entries(monitor, entry_model, mapping, chunk_start, chunk_end):
+# Legacy Entry columns build_raw_entry reads besides a mapping's source fields.
+LEGACY_ROW_FIELDS = ('timestamp', 'sensor', 'position', 'location', 'monitor')
+
+
+def _legacy_rows(monitor, source_fields, chunk_start, chunk_end):
     '''
-    Returns unsaved entry_model instances for legacy Entry rows in the window
-    that have no RAW entry for the same sensor within NEAR_DUPLICATE_WINDOW.
-    Safe to call repeatedly.
+    Legacy Entry rows for the monitor in [chunk_start, chunk_end) with any of
+    source_fields set, oldest first ('a' before 'b' at a shared timestamp, as
+    the legacy default ordering gave), loading only the columns the backfill
+    reads.
     '''
     from django.db.models import Q
     from camp.apps.monitors.models import Entry
 
     field_filter = Q()
-    for field_name in _source_fields(mapping):
+    for field_name in source_fields:
         field_filter |= Q(**{f'{field_name}__isnull': False})
 
-    legacy_qs = Entry.objects.filter(
-        field_filter,
-        monitor=monitor,
-        timestamp__gte=chunk_start,
-        timestamp__lt=chunk_end,
-    )
+    return (Entry.objects
+        .filter(
+            field_filter,
+            monitor=monitor,
+            timestamp__gte=chunk_start,
+            timestamp__lt=chunk_end,
+        )
+        .only(*LEGACY_ROW_FIELDS, *source_fields)
+        .order_by('timestamp', 'sensor'))
+
+
+def load_legacy_rows(monitor, chunk_start, chunk_end):
+    '''
+    Every legacy row in the window that any of the monitor type's mappings
+    reads, fetched once, to pass to find_missing_raw_entries for each
+    entry model in turn instead of re-reading the window per model.
+    '''
+    source_fields = []
+    for mapping in LEGACY_BACKFILL_MAP.get(type(monitor), {}).values():
+        for field_name in _source_fields(mapping):
+            if field_name not in source_fields:
+                source_fields.append(field_name)
+    if not source_fields:
+        return []
+    return list(_legacy_rows(monitor, source_fields, chunk_start, chunk_end))
+
+
+def find_missing_raw_entries(monitor, entry_model, mapping, chunk_start, chunk_end, legacy_rows=None):
+    '''
+    Returns unsaved entry_model instances for legacy Entry rows in the window
+    that have no RAW entry for the same sensor within NEAR_DUPLICATE_WINDOW.
+    Safe to call repeatedly.
+
+    `legacy_rows` (from load_legacy_rows for the same monitor and window)
+    skips the per-model legacy query; rows this mapping has no data for are
+    dropped by build_raw_entry, as the query's not-null filter would.
+    '''
+    if legacy_rows is None:
+        legacy_rows = _legacy_rows(monitor, _source_fields(mapping), chunk_start, chunk_end)
 
     existing = {}
     for timestamp, sensor in entry_model.objects.filter(
@@ -206,7 +244,7 @@ def find_missing_raw_entries(monitor, entry_model, mapping, chunk_start, chunk_e
     missing = []
     # Oldest first so the earlier of two near rows wins; 'a' before 'b' for a
     # shared (sensor '') field, as the legacy default ordering gave.
-    for legacy_entry in legacy_qs.order_by('timestamp', 'sensor'):
+    for legacy_entry in legacy_rows:
         entry = build_raw_entry(monitor, legacy_entry, entry_model, mapping)
         if entry is not None and accept_if_not_near(existing, entry):
             missing.append(entry)

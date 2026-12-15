@@ -7,6 +7,7 @@ app_name = 'monitors'
 urlpatterns = [
     path('', endpoints.MonitorList.as_view(), name='monitor-list'),
     path('meta/', endpoints.MonitorMetaEndpoint.as_view(), name='monitor-meta'),
+    path('weather/meta/', endpoints.MonitorWeatherMeta.as_view(), name='weather-meta'),
     path('weather/place/', places.WeatherStationsPlace.as_view(), name='weather-place'),
     path('<entry_type>/closest/', endpoints.ClosestMonitor.as_view(), name='monitor-closest'),
     path('<entry_type>/current/', endpoints.CurrentData.as_view(), name='current-data'),
