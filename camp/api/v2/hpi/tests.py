@@ -1,0 +1,141 @@
+from django.contrib.gis.geos import GEOSGeometry
+from django.test import TestCase, RequestFactory
+from django.urls import reverse
+
+from camp.api.v2.hpi import endpoints
+from camp.apps.regions.models import Boundary, Region
+from camp.utils.test import get_response_data
+
+hpi3_list = endpoints.HPI3List.as_view()
+hpi3_detail = endpoints.HPI3Detail.as_view()
+
+
+class HPI3EndpointTests(TestCase):
+    fixtures = ['hpi']
+
+    def setUp(self):
+        self.factory = RequestFactory()
+
+    def tracts(self, params):
+        response = hpi3_list(self.factory.get('/', params))
+        assert response.status_code == 200
+        return sorted(r['tract'] for r in get_response_data(response)['data'])
+
+    def test_list_2020_returns_two_records(self):
+        response = hpi3_list(self.factory.get('/', {'year': '2020'}))
+        assert response.status_code == 200
+        assert len(get_response_data(response)['data']) == 2
+
+    def test_list_2010_returns_one_record(self):
+        response = hpi3_list(self.factory.get('/', {'year': '2010'}))
+        assert response.status_code == 200
+        assert len(get_response_data(response)['data']) == 1
+
+    def test_list_defaults_to_2020_when_year_omitted(self):
+        data = get_response_data(hpi3_list(self.factory.get('/')))
+        assert len(data['data']) == 2
+        assert all(r['census_year'] == '2020' for r in data['data'])
+
+    def test_list_census_year_matches_requested_year(self):
+        data = get_response_data(hpi3_list(self.factory.get('/', {'year': '2010'})))
+        assert all(r['census_year'] == '2010' for r in data['data'])
+
+    def test_list_records_have_expected_fields(self):
+        data = get_response_data(hpi3_list(self.factory.get('/')))
+        record = data['data'][0]
+        for key in (
+            'id', 'tract', 'census_year', 'hpi', 'hpi_p', 'hpi_quartile',
+            'least_healthy_25pct', 'economic_p', 'water_contam', 'pop_latino_pct',
+            'source_version',
+        ):
+            assert key in record
+
+    def test_detail_returns_correct_tract(self):
+        response = hpi3_detail(self.factory.get('/'), tract='06019000201')
+        data = get_response_data(response)
+        assert response.status_code == 200
+        assert data['data']['tract'] == '06019000201'
+        assert data['data']['census_year'] == '2020'
+
+    def test_detail_404_for_unknown_tract(self):
+        response = hpi3_detail(self.factory.get('/'), tract='99999999999')
+        assert response.status_code == 404
+
+    def test_detail_404_for_tract_on_other_vintage(self):
+        # Tract 202 has no 2010 row; it must not fall back to the 2020 one.
+        response = hpi3_detail(self.factory.get('/', {'year': '2010'}), tract='06019000202')
+        assert response.status_code == 404
+
+    def test_filter_least_healthy(self):
+        assert self.tracts({'least_healthy_25pct': 'true'}) == ['06019000202']
+
+    def test_filter_hpi_p_gte(self):
+        assert self.tracts({'hpi_p__gte': '0.5'}) == ['06019000201']
+
+    def test_filter_hpi_quartile(self):
+        assert self.tracts({'hpi_quartile': '3'}) == ['06019000201']
+
+    def test_filter_pm25_p_lt(self):
+        assert self.tracts({'pm25_p__lt': '0.08'}) == ['06019000202']
+
+
+class HPI3RegionFilterTests(TestCase):
+    # Fixture tracts (2020 boundaries):
+    #   Tract 2.01: lon -119.8 to -119.7, lat 36.7 to 36.8
+    #   Tract 2.02: lon -119.7 to -119.6, lat 36.7 to 36.8
+    fixtures = ['hpi']
+
+    COVERS_BOTH = 'MULTIPOLYGON (((-119.9 36.6, -119.5 36.6, -119.5 36.9, -119.9 36.9, -119.9 36.6)))'
+    COVERS_ONLY_2_01 = 'MULTIPOLYGON (((-119.9 36.6, -119.71 36.6, -119.71 36.9, -119.9 36.9, -119.9 36.6)))'
+    COVERS_NEITHER = 'MULTIPOLYGON (((-120.5 38.0, -120.4 38.0, -120.4 38.1, -120.5 38.1, -120.5 38.0)))'
+    EXACT_2_01 = 'MULTIPOLYGON (((-119.8 36.7, -119.7 36.7, -119.7 36.8, -119.8 36.8, -119.8 36.7)))'
+
+    url = 'api:v2:hpi:hpi3-list'
+
+    def _create_region(self, geometry_wkt=None):
+        region = Region.objects.create(
+            name='Test City', slug='test-city', type=Region.Type.CITY, external_id='9999',
+        )
+        if geometry_wkt:
+            boundary = Boundary.objects.create(
+                region=region, version='2020',
+                geometry=GEOSGeometry(geometry_wkt, srid=4326),
+            )
+            region.boundary = boundary
+            region.save()
+        return region
+
+    def get(self, **params):
+        return self.client.get(reverse(self.url), {'year': '2020', **params})
+
+    def test_region_covering_both_tracts_returns_two(self):
+        region = self._create_region(self.COVERS_BOTH)
+        assert self.get(region_id=region.sqid).json()['count'] == 2
+
+    def test_region_covering_one_tract_returns_one(self):
+        region = self._create_region(self.COVERS_ONLY_2_01)
+        data = self.get(region_id=region.sqid).json()
+        assert data['count'] == 1
+        assert data['data'][0]['tract'] == '06019000201'
+
+    def test_region_outside_tracts_returns_empty(self):
+        region = self._create_region(self.COVERS_NEITHER)
+        assert self.get(region_id=region.sqid).json()['count'] == 0
+
+    def test_region_without_boundary_returns_empty(self):
+        region = self._create_region()
+        assert self.get(region_id=region.sqid).json()['count'] == 0
+
+    def test_invalid_region_id_returns_empty(self):
+        assert self.get(region_id='BOGUS').json()['count'] == 0
+
+    def test_within_mode_contained_excludes_touching_tract(self):
+        region = self._create_region(self.EXACT_2_01)
+        data = self.get(region_id=region.sqid, within_mode='contained').json()
+        assert [r['tract'] for r in data['data']] == ['06019000201']
+
+    def test_unknown_within_mode_is_400(self):
+        region = self._create_region(self.EXACT_2_01)
+        response = self.get(region_id=region.sqid, within_mode='bogus')
+        assert response.status_code == 400
+        assert response.json() == {'error': 'within_mode must be contained or overlaps.'}
