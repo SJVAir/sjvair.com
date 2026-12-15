@@ -9,14 +9,13 @@ from camp.apps.regions.models import Region
 from camp.utils.views import CachedEndpointMixin
 
 from .mapareas import get_shape
-from .scope import resolve_scope
 
 
 class FacilityGeoJSONBase(generics.Endpoint):
     # get() lives on this un-cached base so CachedEndpointMixin.get() on the
     # subclass is the one dispatched to (the pesticides endpoints' pattern).
     def get(self, request):
-        scope = resolve_scope(request.GET)
+        scope = stats.resolve_scope(request.GET)
         sector = request.GET.get('sector')
         sector = sector if sector in Facility.Sector.values else None
         # The facility table's own filters, so a filtered list's map shows the same facilities.

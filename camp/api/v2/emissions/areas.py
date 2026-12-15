@@ -4,7 +4,6 @@ from camp.apps.emissions import areas, stats
 from camp.apps.emissions.models import Facility
 from camp.utils.views import CachedEndpointMixin
 
-from .scope import resolve_scope
 
 
 class AreaValuesBase(generics.Endpoint):
@@ -14,7 +13,7 @@ class AreaValuesBase(generics.Endpoint):
         level = request.GET.get('level', '')
         if level not in areas.LEVELS:
             return http.Http400({'error': f"level must be one of {', '.join(areas.LEVELS)}."})
-        scope = resolve_scope(request.GET)
+        scope = stats.resolve_scope(request.GET)
         sector = request.GET.get('sector')
         sector = sector if sector in Facility.Sector.values else None
         compare = stats.resolve_compare_param(request.GET.get('compare'), scope.year)
