@@ -87,7 +87,7 @@ design: data-dashboard's `docs/superpowers/specs/2026-12-15-hpi-design.md`.
 class HPIFieldsTests(TestCase):
     def test_ids_unique_and_prefixed(self):
         ids = [f.id for f in HPI_FIELDS]
-        assert len(ids) == len(set(ids)) == 45
+        assert len(ids) == len(set(ids)) == 43
         assert all(i.startswith('hpi-') for i in ids)
 
     def test_every_model_field_exists(self):
@@ -268,7 +268,7 @@ def test_hpi_dataset(self):
 ```
 
 and add `get_hpi_scales().values()` to `test_domain_scale_labels_match_catalog`'s list (its id-set
-assertion gains the 45 ids).
+assertion gains the 43 ids).
 - [ ] **Step 2: Run** `camp/api/v2/meta/tests/test_catalog.py`. Expected: the new and changed
   tests fail; `test_catalog_unchanged` still passes.
 - [ ] **Step 3: Add the dataset** as the spec's code block shows, with
