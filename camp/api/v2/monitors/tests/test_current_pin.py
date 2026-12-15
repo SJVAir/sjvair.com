@@ -260,6 +260,10 @@ class CurrentPinTests(TestCase):
                 assert bypass['X-Cache-Status'] == 'BYPASS'
                 assert body(bypass) == expected
 
+                for response in (second, bypass):
+                    assert response.status_code == first.status_code
+                    assert response['Content-Type'] == first['Content-Type']
+
     def test_cache_key_literal(self):
         for entry_type in ENTRY_TYPES:
             kwargs = {'entry_type': entry_type}
