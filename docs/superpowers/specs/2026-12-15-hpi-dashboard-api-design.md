@@ -333,6 +333,16 @@ responses (dmpayton's endpoints), additive, inside this stacked PR.
   the existing explorer tests passing).
 - OpenAPI test (#365 added `hpi` to it): updated for the two new endpoints.
 
+## Spec 2 additions (2026-12-15)
+
+The dashboard's Map needed two small things in the meta reply:
+
+- `texts.no_score_label`: "No HPI score", a short legend label for tracts with no HPI score (the
+  longer `not_scored` text stays for cards).
+- A top-level `outline` scale (not inside `scales`): one level, `least-healthy`, "Least healthy 25% of
+  California tracts", colour `#7a0177`, `value` 1, `opacity` 0. The Map draws it as an outline around
+  the least healthy tracts. Nothing else changes.
+
 ## Deploy
 
 #365 is merged into `main` (2026-12-15, merge 07fc5f6e) and this PR targets `main` directly. After

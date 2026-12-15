@@ -183,6 +183,24 @@ class HPI3MetaTests(TestCase):
         assert '{percent}' in data['texts']['percentile']
         assert list(data['texts']['quartile']) == ['1', '2', '3', '4']
 
+    def test_meta_has_short_no_score_label(self):
+        data = self.client.get(reverse('api:v2:hpi:hpi3-meta')).json()['data']
+        assert data['texts']['no_score_label'] == 'No HPI score'
+
+    def test_meta_has_outline_scale_outside_scales(self):
+        data = self.client.get(reverse('api:v2:hpi:hpi3-meta')).json()['data']
+        assert 'outline' not in data['scales']
+        outline = data['outline']
+        assert outline['id'] == 'hpi-outline'
+        assert outline['label'] == 'Least healthy 25% of California tracts'
+        assert len(outline['levels']) == 1
+        level = outline['levels'][0]
+        assert level['key'] == 'least-healthy'
+        assert level['label'] == outline['label']
+        assert level['color'] == '#7a0177'
+        assert level['value'] == 1
+        assert level['opacity'] == 0
+
     def test_meta_is_plain_json(self):
         response = endpoints.HPI3Meta.as_view()(RequestFactory().get('/'))
         payload = get_response_data(response)

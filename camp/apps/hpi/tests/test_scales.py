@@ -1,5 +1,5 @@
 from camp.apps.hpi.fields import FIELDS_BY_ID, HPI_FIELDS
-from camp.apps.hpi.scales import SOURCE, get_hpi_scale, get_hpi_scales
+from camp.apps.hpi.scales import SOURCE, get_hpi_outline_scale, get_hpi_scale, get_hpi_scales
 
 
 def test_one_scale_per_field_with_matching_id_and_label():
@@ -40,3 +40,16 @@ def test_levels_contiguous():
         for a, b in zip(s.levels, s.levels[1:]):
             assert a.max == b.min
         assert s.levels[-1].max is None
+
+
+def test_outline_scale_is_one_level_for_least_healthy():
+    s = get_hpi_outline_scale()
+    assert s.id == 'hpi-outline' and s.kind == 'category' and s.units == ''
+    assert s.source == SOURCE
+    assert len(s.levels) == 1
+    level = s.levels[0]
+    assert (level.key, level.color, level.tier, level.value, level.opacity) == (
+        'least-healthy', '#7a0177', None, 1, 0
+    )
+    assert str(level.label) == str(s.label) == 'Least healthy 25% of California tracts'
+    assert 'hpi-outline' not in get_hpi_scales()

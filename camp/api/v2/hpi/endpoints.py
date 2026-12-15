@@ -7,7 +7,7 @@ from camp.api.v2.ces.endpoints import WithinModeMixin
 from camp.apps.hpi import fields as hpi_fields
 from camp.apps.hpi.models import HPI3
 from camp.apps.hpi.names import county_names, region_tract_name, tract_name
-from camp.apps.hpi.scales import get_hpi_scales
+from camp.apps.hpi.scales import get_hpi_outline_scale, get_hpi_scales
 
 from .filters import HPI3Filter
 from .serializers import HPI3Serializer
@@ -94,6 +94,7 @@ class HPI3Meta(generics.Endpoint):
             'fields': fields,
             'texts': texts,
             'scales': {id: scale.to_json() for id, scale in get_hpi_scales().items()},
+            'outline': get_hpi_outline_scale().to_json(),
         }
         response = http.Http200({'data': _plain(payload)})
         response['Cache-Control'] = 'public, max-age=3600'

@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
 
 from camp.utils.scales import Scale, ScaleLevel
 
-from .fields import HPI_FIELDS, HPIField
+from .fields import HPI_FIELDS, TEXTS, HPIField
 
 SOURCE = {
     'name': 'California Healthy Places Index 3.0 (Public Health Alliance of Southern California)',
@@ -17,6 +17,9 @@ SOURCE = {
 # Percentile: ColorBrewer YlGnBu; share and population: Purples
 _PERCENTILE_COLORS = ('#ffffcc', '#a1dab4', '#41b6c4', '#2c7fb8', '#253494')
 _PURPLES = ('#f2f0f7', '#cbc9e2', '#9e9ac8', '#756bb1', '#54278f')
+
+# Outline for the least healthy quarter of tracts: ColorBrewer RdPu's darkest
+_OUTLINE_COLOR = '#7a0177'
 
 _FIFTHS = (0, 0.2, 0.4, 0.6, 0.8, None)
 _FIFTH_KEYS = ('0-20', '20-40', '40-60', '60-80', '80-100')
@@ -75,3 +78,17 @@ def get_hpi_scale(field: HPIField) -> Scale:
 
 def get_hpi_scales() -> dict[str, Scale]:
     return {f.id: get_hpi_scale(f) for f in HPI_FIELDS}
+
+
+def get_hpi_outline_scale() -> Scale:
+    """One level, drawn as an outline around the least healthy 25% of tracts."""
+    label = TEXTS['quartile'][1]
+    return Scale(
+        id='hpi-outline', label=label, units='', kind='category', source=SOURCE,
+        levels=(
+            ScaleLevel(
+                key='least-healthy', label=label, color=_OUTLINE_COLOR, tier=None,
+                value=1, opacity=0,
+            ),
+        ),
+    )

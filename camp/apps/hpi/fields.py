@@ -372,6 +372,7 @@ TEXTS: dict = {
         'in group quarters such as dorms, nursing homes or prisons.'
     ),
     'not_covered': _('No Healthy Places Index data for this tract.'),
+    'no_score_label': _('No HPI score'),
     'no_value': _('HPI has no value for this here.'),
     'estimates': _(
         "Healthy Places Index values are estimates, mostly for 2015 to 2019. They aren't SJVAir "
