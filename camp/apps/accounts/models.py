@@ -17,7 +17,6 @@ from phonenumber_field.modelfields import PhoneNumberField
 
 from camp.apps.accounts import managers
 from camp.apps.accounts import tasks
-from camp.apps.tutorials.mode import tutorial_mode_active
 from camp.utils.fields import NullEmailField
 from camp.utils.sms import gsm_fold, sms_translation
 
@@ -143,13 +142,10 @@ class User(AbstractBaseUser, PermissionsMixin, models.Model):
 
     def send_phone_verification_code(self):
         expires = settings.PHONE_VERIFICATION_CODE_EXPIRES * 60
-        if tutorial_mode_active():
-            code = settings.TUTORIAL_VERIFICATION_CODE
-        else:
-            code = ''.join([
-                random.choice(string.digits) for x
-                in range(settings.PHONE_VERIFICATION_CODE_DIGITS)
-            ])
+        code = ''.join([
+            random.choice(string.digits) for x
+            in range(settings.PHONE_VERIFICATION_CODE_DIGITS)
+        ])
         cache.set(self.phone_verification_code_key, code, expires)
         # GSM-7 only (no en dash): one stray character would double the segments.
         with sms_translation(self.language):

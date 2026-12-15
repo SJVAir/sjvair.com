@@ -551,6 +551,12 @@ TWILIO_ACCOUNT_SID = env("TWILIO_ACCOUNT_SID")
 
 TWILIO_AUTH_TOKEN = env("TWILIO_AUTH_TOKEN")
 
+# SMS backend: camp.utils.sms.TwilioBackend (real), FileBackend (JSON files in
+# SMS_FILE_PATH) or LocmemBackend (in-memory outbox).
+SMS_BACKEND = env('SMS_BACKEND', 'camp.utils.sms.TwilioBackend')
+
+SMS_FILE_PATH = env('SMS_FILE_PATH', str(BASE_DIR.child('tmp', 'sms')))
+
 TWILIO_PHONE_NUMBERS = env("TWILIO_PHONE_NUMBERS", "").split(',')
 
 
@@ -621,26 +627,16 @@ RECAPTCHA_PUBLIC_KEY = env('RECAPTCHA_PUBLIC_KEY', '')
 RECAPTCHA_PRIVATE_KEY = env('RECAPTCHA_PRIVATE_KEY', '')
 
 
-# Tutorials / filming mode (local only; refuses to start without DEBUG)
-
-TUTORIAL_MODE = bool(int(env('TUTORIAL_MODE', 0)))
-
-TUTORIAL_VERIFICATION_CODE = env('TUTORIAL_VERIFICATION_CODE', '123456')
-
-TUTORIAL_PHONE_NUMBER = env('TUTORIAL_PHONE_NUMBER', '+15595550100')
-
-TUTORIALS_MANIFEST_URL = env('TUTORIALS_MANIFEST_URL', '')
-
-from camp.apps.tutorials.mode import check_tutorial_mode
-check_tutorial_mode(TUTORIAL_MODE, DEBUG, deployed=bool(os.environ.get('DYNO')))
-
-if TUTORIAL_MODE:
-    # Google's documented test keys: the widget always passes.
-    RECAPTCHA_PUBLIC_KEY = '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI'
-    RECAPTCHA_PRIVATE_KEY = '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe'
+if DEBUG:
+    # Filming uses Google's documented test keys (set in .env), which trigger this check.
     SILENCED_SYSTEM_CHECKS = list(globals().get('SILENCED_SYSTEM_CHECKS', [])) + [
         'django_recaptcha.recaptcha_test_key_error',
     ]
+
+
+# Tutorials
+
+TUTORIALS_MANIFEST_URL = env('TUTORIALS_MANIFEST_URL', '')
 
 
 # Sentry

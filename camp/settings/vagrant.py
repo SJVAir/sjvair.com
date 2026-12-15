@@ -11,6 +11,11 @@ EMAIL_BACKEND = 'django.core.mail.backends.filebased.EmailBackend'
 
 EMAIL_FILE_PATH = BASE_DIR.child('outbox')
 
+# SMS: capture texts as files locally; set SMS_BACKEND to send for real.
+
+SMS_BACKEND = env('SMS_BACKEND', 'camp.utils.sms.FileBackend')
+
+
 # Cache
 
 CACHES = {

@@ -1088,7 +1088,7 @@ class NotifySubscribersTests(TestCase):
         with self.settings(SEND_SMS_ALERTS=enabled), self.captureOnCommitCallbacks(execute=True):
             return notifications.notify_subscribers(self.monitor, {PM25: level})
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_each_subscriber_is_texted_in_their_own_language(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         self.user.language = 'es'
@@ -1118,7 +1118,7 @@ class NotifySubscribersTests(TestCase):
         assert sorted(built) == ['en', 'es']
         assert set(seen) == {'en', 'es'}
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_opted_out_error_blocks_the_user(self, mock_client_class):
         mock_client_class.return_value.messages.create.side_effect = TwilioRestException(
             status=400, uri='https://api.twilio.com/fake', msg='Unsubscribed recipient', code=21610,
@@ -1131,7 +1131,7 @@ class NotifySubscribersTests(TestCase):
         assert self.user.phone_verified is False
         assert self.user.sms_blocked is True
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_sends_and_records_state(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
 
@@ -1153,14 +1153,14 @@ class NotifySubscribersTests(TestCase):
         assert self.subscription.last_notified_level == 'unhealthy_sensitive'
         assert self.subscription.last_notified_at is not None
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_next_tick_at_same_level_does_not_resend(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         self.notify(USG)
         self.notify(USG)
         assert Notification.objects.count() == 1
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_unchanged_subscription_is_not_saved(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         self.notify(USG)
@@ -1168,35 +1168,35 @@ class NotifySubscribersTests(TestCase):
             self.notify(USG)
         assert not mock_save.called
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_below_threshold_records_the_dip_without_sending(self, mock_client_class):
         assert self.notify(MODERATE) == []
         self.subscription.refresh_from_db()
         assert self.subscription.below_threshold_since is not None
         mock_client_class.return_value.messages.create.assert_not_called()
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_good_subscriber_on_good_air_is_silent(self, mock_client_class):
         Subscription.objects.filter(pk=self.subscription.pk).update(level='good')
         with self.assertNoLogs('camp.apps.alerts.notifications', level='WARNING'):
             assert self.notify(AQLevel.scale.GOOD) == []
         assert not Notification.objects.exists()
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_offline_monitor_changes_nothing(self, mock_client_class):
         assert self.notify(None) == []
         self.subscription.refresh_from_db()
         assert self.subscription.below_threshold_since is None
         assert self.subscription.last_notified_level == ''
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_send_sms_alerts_disabled_skips_entirely(self, mock_client_class):
         assert self.notify(USG, enabled=False) == []
         self.subscription.refresh_from_db()
         assert self.subscription.last_notified_level == ''
         mock_client_class.return_value.messages.create.assert_not_called()
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_unverified_phone_subscriber_is_not_notified(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         unverified_user = User.objects.create_user(
@@ -1212,14 +1212,14 @@ class NotifySubscribersTests(TestCase):
 
         assert not Notification.objects.filter(user=unverified_user).exists()
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_no_open_alert_sends_nothing_and_stays_armed(self, mock_client_class):
         Alert.objects.filter(pk=self.alert.pk).update(end_time=timezone.now())
         assert self.notify(USG) == []
         self.subscription.refresh_from_db()
         assert self.subscription.last_notified_level == ''
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_reopened_alert_does_not_retext_before_rearm(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         self.notify(USG)
@@ -1231,7 +1231,7 @@ class NotifySubscribersTests(TestCase):
 
         assert Notification.objects.count() == 1
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_ozone_driven_text_cites_ozone(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         airnow = AirNow.objects.create(
@@ -1248,7 +1248,7 @@ class NotifySubscribersTests(TestCase):
         assert notification.alert_update == o3_update
         assert '(Ozone)' in notification.message
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_send_is_deferred_until_transaction_commits(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
 
@@ -1260,7 +1260,7 @@ class NotifySubscribersTests(TestCase):
         assert notification.status == Notification.Status.QUEUED
         mock_client_class.return_value.messages.create.assert_not_called()
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_twilio_failure_is_caught_and_logged(self, mock_client_class):
         mock_client_class.return_value.messages.create.side_effect = TwilioRestException(
             status=400, uri='https://api.twilio.com/fake', msg='Invalid phone number', code=21211,
@@ -1318,7 +1318,7 @@ class SendRemindersTests(TestCase):
         alert = Alert.objects.create(monitor=self.monitor, entry_type=PM25.entry_type, start_time=timezone.now())
         alert.create_update(USG)
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_sends_reminder_and_updates_state(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
 
@@ -1435,7 +1435,7 @@ class SmsAlertsFlagTests(TestCase):
         assert not self.user.is_superuser
         assert not self.user.is_staff
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_unflagged_user_is_not_texted(self, mock_client_class):
         queued = self.notify()
 
@@ -1448,7 +1448,7 @@ class SmsAlertsFlagTests(TestCase):
             notifications.notify_subscribers(self.monitor, {PM25: MODERATE})
         self.assert_untouched()
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_user_on_the_flag_is_texted(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         self.flag.users.add(self.user)
@@ -1458,7 +1458,7 @@ class SmsAlertsFlagTests(TestCase):
         assert len(queued) == 1
         assert mock_client_class.return_value.messages.create.call_count == 1
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_user_in_a_flagged_group_is_texted(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         group = Group.objects.create(name='sms trial')
@@ -1467,7 +1467,7 @@ class SmsAlertsFlagTests(TestCase):
 
         assert len(self.notify()) == 1
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_everyone_on_texts_every_subscriber(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         self.flag.everyone = True
@@ -1475,7 +1475,7 @@ class SmsAlertsFlagTests(TestCase):
 
         assert len(self.notify()) == 1
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_everyone_off_overrides_a_listed_user(self, mock_client_class):
         self.flag.users.add(self.user)
         self.flag.everyone = False
@@ -1485,7 +1485,7 @@ class SmsAlertsFlagTests(TestCase):
         assert not mock_client_class.return_value.messages.create.called
         self.assert_untouched()
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_missing_flag_texts_no_one_not_even_superusers(self, mock_client_class):
         User.objects.filter(pk=self.user.pk).update(is_superuser=True)
         self.flag.delete()
@@ -1494,14 +1494,14 @@ class SmsAlertsFlagTests(TestCase):
         assert not mock_client_class.return_value.messages.create.called
         self.assert_untouched()
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_superuser_is_texted(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         User.objects.filter(pk=self.user.pk).update(is_superuser=True)
 
         assert len(self.notify()) == 1
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_reminders_respect_the_flag(self, mock_client_class):
         mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_test_sid')
         Subscription.objects.filter(pk=self.subscription.pk).update(
@@ -1535,7 +1535,7 @@ class SendTaskHardeningTests(TestCase):
         tasks.send_alert_notification.call_local(self.notification.pk)
         self.notification.refresh_from_db()
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_user_who_opted_out_after_queueing_is_not_texted(self, mock_client_class):
         self.user.opt_out_of_sms(blocked=False)
 
@@ -1545,7 +1545,7 @@ class SendTaskHardeningTests(TestCase):
         assert self.notification.error == 'recipient opted out or unverified'
         assert not mock_client_class.called
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_blocked_user_is_not_texted(self, mock_client_class):
         User.objects.filter(pk=self.user.pk).update(sms_blocked=True)
 
@@ -1554,7 +1554,7 @@ class SendTaskHardeningTests(TestCase):
         assert self.notification.status == Notification.Status.FAILED
         assert not mock_client_class.called
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_twilio_error_does_not_store_the_phone_number(self, mock_client_class):
         mock_client_class.return_value.messages.create.side_effect = TwilioRestException(
             status=400, uri='https://api.twilio.com/fake',
@@ -1567,7 +1567,7 @@ class SendTaskHardeningTests(TestCase):
         assert self.notification.error == 'Twilio error 21211 (HTTP 400)'
         assert '555' not in self.notification.error
 
-    @patch('camp.apps.alerts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_other_errors_store_only_the_class_name(self, mock_client_class):
         mock_client_class.return_value.messages.create.side_effect = ConnectionError(f'cannot reach {self.user.phone}')
 

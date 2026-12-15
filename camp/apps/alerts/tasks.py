@@ -1,16 +1,13 @@
 import logging
 from contextlib import contextmanager
-from random import choice
 from uuid import uuid4
 
 from django_huey import db_task, db_periodic_task
 from huey import crontab
-from django.conf import settings
 from django.core.cache import cache
 from django.urls import reverse
 from django.utils import timezone
 
-import twilio.rest
 from twilio.base.exceptions import TwilioRestException
 
 from camp.apps.accounts import sms_keywords
@@ -20,6 +17,7 @@ from camp.apps.alerts.evaluator import AlertEvaluator
 from camp.apps.alerts.models import Alert, Notification, Subscription
 from camp.apps.monitors.models import Monitor
 from camp.utils.datetime import localtime
+from camp.utils.sms import send_sms
 
 logger = logging.getLogger(__name__)
 
@@ -132,21 +130,15 @@ def send_alert_notification(notification_id):
         notification.save(update_fields=['status', 'error'])
         return
 
-    twilio_client = twilio.rest.Client(
-        settings.TWILIO_ACCOUNT_SID,
-        settings.TWILIO_AUTH_TOKEN
-    )
-
     try:
         # Hardcoded production host, not settings/Site-derived: this URL
         # must exactly match what Twilio signs, and Twilio's status
         # callback always hits production regardless of which environment
         # queued the notification. Must be www: the apex sjvair.com is a
         # Squarespace 301 that never reaches Django.
-        message = twilio_client.messages.create(
-            to=str(notification.user.phone),
-            from_=choice(settings.TWILIO_PHONE_NUMBERS),
-            body=notification.message,
+        message = send_sms(
+            notification.user.phone,
+            notification.message,
             status_callback=f'https://www.sjvair.com{reverse("twilio-status-callback")}',
         )
     except Exception as exc:

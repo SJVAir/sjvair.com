@@ -56,7 +56,7 @@ class AlertScenarioTests(TestCase):
         clock = Clock(START)
         sent = []
         with patch('django.utils.timezone.now', clock), \
-                patch('camp.apps.alerts.tasks.twilio.rest.Client') as mock_client_class, \
+                patch('camp.utils.sms.twilio.rest.Client') as mock_client_class, \
                 self.settings(SEND_SMS_ALERTS=True):
             mock_client_class.return_value.messages.create.return_value = MagicMock(sid='SM_scenario')
 

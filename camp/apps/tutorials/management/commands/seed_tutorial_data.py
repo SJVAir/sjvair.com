@@ -16,11 +16,14 @@ class Command(BaseCommand):
         'signup can be filmed from scratch) and check there are monitors with recent data.'
     )
 
+    def add_arguments(self, parser):
+        parser.add_argument('--phone', default='+15595550100', help='The tutorial account phone number.')
+
     def handle(self, *args, **options):
         if not settings.DEBUG:
             raise CommandError('seed_tutorial_data only runs with DEBUG on (local development).')
 
-        deleted, _ = User.objects.filter(phone=settings.TUTORIAL_PHONE_NUMBER).delete()
+        deleted, _ = User.objects.filter(phone=options["phone"]).delete()
         self.stdout.write('deleted tutorial account' if deleted else 'no tutorial account')
 
         cutoff = timezone.now() - timedelta(hours=2)
