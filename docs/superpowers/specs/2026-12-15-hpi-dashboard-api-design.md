@@ -313,6 +313,9 @@ without an extra query per row (prefetch or one county map per request). The val
 cache covers it. The general `regions/meta/` `name_template` doesn't change (the user,
 2026-12-15).
 
+**The PR description says plainly** that this adds a `name` field to #365's list and detail
+responses (dmpayton's endpoints), additive, inside this stacked PR.
+
 ## Tests
 
 - Catalog: `hpi` is listed with every `HPI_FIELDS` id, `resolutions == []`, `meta_url` resolving;
