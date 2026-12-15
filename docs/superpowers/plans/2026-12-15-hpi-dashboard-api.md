@@ -17,9 +17,10 @@ design: data-dashboard's `docs/superpowers/specs/2026-12-15-hpi-design.md`.
 
 ## Global Constraints
 
-- Branch `feature/hpi-dashboard` from `origin/feature/hpi` (#365); worktree
-  `/home/alex/workspace/sjvair/sjvair.com/.worktrees/hpi-dashboard`. PR base `feature/hpi`; never
-  merged while that's its base. Don't push to `feature/hpi` or comment on #365.
+- Branch `feature/hpi-dashboard`; worktree
+  `/home/alex/workspace/sjvair/sjvair.com/.worktrees/hpi-dashboard`. #365 merged into `main` on
+  2026-12-15 (merge 07fc5f6e), so the branch is rebased on `main` and its PR targets `main`
+  directly.
 - Test command (typed in full; `podman-compose` doesn't work from a worktree; copy `.env.test` from
   the main checkout into the worktree first):
   `podman run --rm --network sjvaircom_sjvair-net --env-file .env.test -e BAM_MIRROR_ENABLED=0 -e TWILIO_AUTH_TOKEN=test-token -v /home/alex/workspace/sjvair/sjvair.com/.worktrees/hpi-dashboard:/app:z -w /app sjvair-com-test:latest pytest <path> -v`

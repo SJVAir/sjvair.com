@@ -1,7 +1,7 @@
 # HPI for the dashboard: catalog, meta, values and tract names — design
 
-Status: the user approved the entry type ids and the field texts on 2026-12-15. Stacked on #365 (`feature/hpi`, dmpayton): branch `feature/hpi-dashboard` from
-`origin/feature/hpi`, PR with base `feature/hpi`; never merged while that's its base.
+Status: the user approved the entry type ids and the field texts on 2026-12-15. #365 (`feature/hpi`, dmpayton) merged into `main` on 2026-12-15 (merge 07fc5f6e), so branch
+`feature/hpi-dashboard` is rebased on `main` and its PR targets `main` directly.
 
 The overall design, approved by the user on 2026-12-15, is data-dashboard's
 `docs/superpowers/specs/2026-12-15-hpi-design.md`. This is its server half.
@@ -307,9 +307,11 @@ Every 2020 `HPI3` row's value and percentile for one field, unpaginated, ordered
 
 ## 4. Tract names on #365's rows
 
-`name`: the tract's `metadata.namelsad` ("Census Tract 1") + ", " + its county's name ("Fresno
-County"), the county found by `metadata.countyfp` among county regions; `namelsad` alone if the
-county isn't found; the region's `name` if `namelsad` is missing. Added to the list, detail and values rows (`"name"` key in each tract object),
+`name`: the tract's `namelsad` ("Census Tract 1") + ", " + its county's name ("Fresno
+County"), the county found by `countyfp` among county regions; `namelsad` alone if the
+county isn't found. Both `namelsad` and `countyfp` are read from `Region.metadata`. If `namelsad`
+is missing, the name is the regions tract template ("Census Tract {name}",
+`Region.TYPE_NAME_TEMPLATES`) applied to the region's `name`. Added to the list, detail and values rows (`"name"` key in each tract object),
 without an extra query per row (prefetch or one county map per request). The values endpoint's
 cache covers it. The general `regions/meta/` `name_template` doesn't change (the user,
 2026-12-15).
@@ -333,7 +335,8 @@ responses (dmpayton's endpoints), additive, inside this stacked PR.
 
 ## Deploy
 
-After #365's own deploy step (`migrate`, then `import_hpi`), this needs nothing more: no migration,
+#365 is merged into `main` (2026-12-15, merge 07fc5f6e) and this PR targets `main` directly. After
+#365's own deploy step (`migrate`, then `import_hpi`), this needs nothing more: no migration,
 backfill or cache bump. The user runs every production command.
 
 ## Deferred (recorded in data-dashboard's `DEFERRED.md`, "sjvair.com", in the same change)
