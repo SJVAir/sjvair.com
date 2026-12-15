@@ -14,6 +14,7 @@ from camp.apps.entries.models import meteorological
 from camp.apps.forecasts.scales import get_aqi_forecast_scale, get_burn_status_scale
 from camp.apps.pesticides.scales import get_spray_notice_scale
 from camp.apps.hms.scales import get_fire_scale, get_smoke_scale
+from camp.apps.hpi.fields import HPI_FIELDS
 from camp.apps.monitors.models import Monitor
 from camp.apps.summaries.models import BaseSummary
 from camp.apps.summaries.selection import is_summarized
@@ -101,8 +102,8 @@ def _entry(id, label, kind, units, resolutions, aggregate, display=None, **extra
     }
 
 
-def _other(id, label, units, resolutions, aggregate):
-    return _entry(id, label, 'other', units, resolutions, aggregate)
+def _other(id, label, units, resolutions, aggregate, display=None):
+    return _entry(id, label, 'other', units, resolutions, aggregate, display=display)
 
 
 def _from_scale(scale, resolutions, aggregate):
@@ -187,6 +188,19 @@ STATIC_DATASETS = {
         'OEHHA CalEnviroScreen', '', ['tract'],
         [_other('ces-score', 'CalEnviroScreen Score', 'percentile', [], None)],
     ),
+    'hpi': lambda: _dataset(
+        'hpi', 'Healthy Places Index',
+        'Community conditions linked to life expectancy, ranked for every California census tract.',
+        'Public Health Alliance of Southern California, California Healthy Places Index 3.0',
+        'Noncommercial use only, with attribution to the Public Health Alliance of Southern California',
+        ['tract'],
+        [
+            _other(f.id, f.label, f.units, [], None,
+                   display={'precision': f.precision, 'chart': None, 'y_min': None})
+            for f in HPI_FIELDS
+        ],
+        meta_url=lambda: reverse('api:v2:hpi:hpi3-meta'),
+    ),
     'emissions': lambda: _dataset(
         'emissions', 'Emissions',
         'Annual facility emissions of criteria pollutants and ammonia, and satellite-detected methane source rates.',
@@ -211,7 +225,7 @@ STATIC_DATASETS = {
 DATASET_IDS = (
     'air-quality', 'weather', 'hms-smoke', 'hms-fire', 'pesticide-use',
     'pesticide-notices', 'forecasts', 'calheatscore', 'calenviroscreen',
-    'emissions', 'tempo',
+    'hpi', 'emissions', 'tempo',
 )
 
 
