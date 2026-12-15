@@ -5,7 +5,7 @@ class HPI3Serializer(serializers.Serializer):
     fields = (
         ('id', lambda r: r.sqid),
         ('tract', lambda r: r.tract),
-        ('name', lambda r: r.display_name),
+        ('name', lambda r: getattr(r, 'display_name', None)),
         ('census_year', lambda r: r.census_year),
         'population',
         'pct_group_quarters',
