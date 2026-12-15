@@ -5,6 +5,7 @@ from resticus import generics, http
 from camp.api.v2.ces.endpoints import WithinModeMixin
 from camp.apps.hpi import fields as hpi_fields
 from camp.apps.hpi.models import HPI3
+from camp.apps.hpi.names import county_names, tract_name
 from camp.apps.hpi.scales import get_hpi_scales
 
 from .filters import HPI3Filter
@@ -22,7 +23,19 @@ class HPI3Mixin:
         return (
             super().get_queryset()
             .filter(boundary__version=year)
+            .select_related('boundary__region')
         )
+
+    def serialize(self, source, *args, **kwargs):
+        # One county lookup per request, however many rows are serialized.
+        counties = county_names()
+        if isinstance(source, HPI3):
+            source.display_name = tract_name(source.boundary, counties)
+        else:
+            source = list(source)
+            for row in source:
+                row.display_name = tract_name(row.boundary, counties)
+        return super().serialize(source, *args, **kwargs)
 
 
 class HPI3List(WithinModeMixin, HPI3Mixin, generics.ListEndpoint):

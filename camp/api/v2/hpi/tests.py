@@ -6,6 +6,7 @@ from django.urls import reverse
 
 from camp.api.v2.hpi import endpoints
 from camp.apps.hpi.fields import HPI_FIELDS
+from camp.apps.hpi.models import HPI3
 from camp.apps.regions.models import Boundary, Region
 from camp.utils.test import get_response_data
 
@@ -52,6 +53,28 @@ class HPI3EndpointTests(TestCase):
             'source_version',
         ):
             assert key in record
+
+    def test_list_rows_carry_name(self):
+        data = get_response_data(hpi3_list(self.factory.get('/')))['data']
+        names = {r['tract']: r['name'] for r in data}
+        assert names == {
+            '06019000201': 'Census Tract 2.01, Fresno County',
+            '06019000202': 'Census Tract 2.02',
+        }
+
+    def test_detail_carries_name(self):
+        data = get_response_data(hpi3_detail(self.factory.get('/'), tract='06019000201'))
+        assert data['data']['name'] == 'Census Tract 2.01, Fresno County'
+
+    def test_list_query_count_does_not_grow_with_rows(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as two:
+            assert len(get_response_data(hpi3_list(self.factory.get('/')))['data']) == 2
+        HPI3.objects.filter(pk=2).delete()
+        with CaptureQueriesContext(connection) as one:
+            assert len(get_response_data(hpi3_list(self.factory.get('/')))['data']) == 1
+        assert len(two) == len(one)
 
     def test_detail_returns_correct_tract(self):
         response = hpi3_detail(self.factory.get('/'), tract='06019000201')
