@@ -343,7 +343,7 @@ class MapTests(ViewTestCase):
         assert 'fa-flask-gear' in content
 
     def test_the_map_query_names_the_resolved_pollutant(self):
-        # The API's own default is NOx, so the map's data URLs must say which pollutant the page shows.
+        # scope.params() leaves a default out, so the map's data URLs must say which pollutant the page shows.
         content = self.get('map').content.decode()
         assert parse_qs(html.unescape(map_data(content, 'query')))['pollutant'] == ['pm25']
         content = self.get('map', params={'year': 2023}).content.decode()

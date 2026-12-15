@@ -91,14 +91,6 @@ LEGACY_TOXIC_KEYS = {
 }
 
 
-def get_pollutant(key):
-    """The criteria pollutant for `key`, else the default. Toxics resolve in stats.resolve_toxic (they live in the database)."""
-    pollutant = POLLUTANTS.get(key)
-    if pollutant is not None and not pollutant.toxic:
-        return pollutant
-    return POLLUTANTS[DEFAULT_CRITERIA]
-
-
 def toxic_pollutant(row):
     """A Pollutant for one ToxicPollutant row (or a values() dict with pk, slug, name)."""
     if isinstance(row, dict):

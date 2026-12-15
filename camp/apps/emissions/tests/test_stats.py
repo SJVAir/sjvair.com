@@ -5,7 +5,7 @@ from django.test import SimpleTestCase, TestCase
 
 from camp.apps.emissions import cepam, stats
 from camp.apps.emissions.models import CountyInventory, EmissionsRecord, Facility, ToxicPollutant
-from camp.apps.emissions.pollutants import CRITERIA, NH3, POLLUTANTS, PRECURSORS, get_pollutant
+from camp.apps.emissions.pollutants import CRITERIA, NH3, POLLUTANTS, PRECURSORS
 from camp.apps.emissions.tests import publish_pm25
 from camp.apps.regions.models import Region
 
@@ -48,11 +48,6 @@ class PollutantTests(TestCase):
         pm25 = POLLUTANTS['pm25']
         assert (pm25.label, pm25.unit) == ('PM2.5', 'tons')
         assert CRITERIA[0] is pm25
-
-    def test_get_pollutant_falls_back_to_the_kind_default(self):
-        assert get_pollutant('rog').key == 'rog'
-        assert get_pollutant('bogus').key == 'pm25'
-        assert get_pollutant('cancer').key == 'pm25'
 
 
 class ScopeTests(StatsTestCase):
@@ -352,7 +347,7 @@ class PrecursorTests(StatsTestCase):
     def test_nh3_is_a_criteria_side_pollutant_in_tons(self):
         assert NH3.key == 'nh3' and NH3.precursor and not NH3.toxic and not NH3.weighted
         assert NH3.unit == 'tons' and NH3.unit_label == 'tons/yr'
-        assert get_pollutant('nh3') is NH3 and PRECURSORS == [NH3]
+        assert POLLUTANTS['nh3'] is NH3 and PRECURSORS == [NH3]
         s = scope(pollutant='nh3')
         assert s.pollutant is NH3 and not s.toxics
         assert s.query() == '?pollutant=nh3'

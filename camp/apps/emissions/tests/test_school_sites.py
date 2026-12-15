@@ -5,7 +5,7 @@ from django.test import TestCase
 
 from camp.apps.emissions import areas, schools, stats
 from camp.apps.emissions.models import Facility
-from camp.apps.emissions.pollutants import get_pollutant
+from camp.apps.emissions.pollutants import POLLUTANTS
 from camp.apps.emissions.tests.test_dairies import make_dairy
 from camp.apps.emissions.tests.test_wells import location, make_well, north_of
 from camp.apps.regions.models import Location, Region
@@ -28,7 +28,7 @@ class SchoolSitesTestCase(TestCase):
         make_well('0401900001', north_of(self.plant.point, 2000), self.fresno)
 
     def scope(self, **kwargs):
-        return stats.Scope(year=2024, county=None, pollutant=get_pollutant('nox'), **kwargs)
+        return stats.Scope(year=2024, county=None, pollutant=POLLUTANTS['nox'], **kwargs)
 
     def rows(self, **filters):
         return {row['name']: row for row in schools.area_sites(areas.RegionArea(self.fresno), self.scope(), **filters)}

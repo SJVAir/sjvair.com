@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from camp.apps.emissions import areas, dairies, methane, wells
+from camp.apps.emissions import areas, dairies, methane, stats, wells
 from camp.apps.emissions.importers import carbonmapper
 from camp.apps.emissions.models import DairyHerd, Digester, EmissionsRecord, Facility, MethanePlume, MethaneSource, ToxicEmission, ToxicPollutant, Well
 from camp.apps.emissions.tests import publish_pm25
@@ -148,6 +148,13 @@ class FacilityGeoJSONTests(TestCase):
         body = self.client.get(reverse('api:v2:emissions:geojson')).json()
         assert body['properties']['pollutant'] == 'pm25'
 
+    def test_an_import_retires_the_cached_response(self):
+        url = reverse('api:v2:emissions:geojson')
+        assert self.client.get(url)['X-Cache-Status'] == 'MISS'
+        assert self.client.get(url)['X-Cache-Status'] == 'HIT'
+        stats.clear_caches()
+        assert self.client.get(url)['X-Cache-Status'] == 'MISS'
+
     def test_default_pollutant_is_nox_for_a_year_without_pm25(self):
         EmissionsRecord.objects.update(pm25=None)
         cache.clear()
@@ -274,6 +281,20 @@ class AreaValuesEndpointTests(TestCase):
     def test_level_is_required_and_checked(self):
         assert self.client.get(reverse('api:v2:emissions:areas')).status_code == 400
         assert self.client.get(reverse('api:v2:emissions:areas'), {'level': 'mtrs'}).status_code == 400
+
+    def test_an_import_retires_the_cached_response(self):
+        url = reverse('api:v2:emissions:areas')
+        assert self.client.get(url, {'level': 'county'})['X-Cache-Status'] == 'MISS'
+        assert self.client.get(url, {'level': 'county'})['X-Cache-Status'] == 'HIT'
+        stats.clear_caches()
+        assert self.client.get(url, {'level': 'county'})['X-Cache-Status'] == 'MISS'
+
+    def test_the_body_names_the_year_and_pollutant_it_resolved(self):
+        url = reverse('api:v2:emissions:areas')
+        body = self.client.get(url, {'level': 'county'}).json()
+        assert (body['year'], body['pollutant']) == (2024, 'pm25')
+        body = self.client.get(url, {'level': 'county', 'year': 2023}).json()
+        assert (body['year'], body['pollutant']) == (2023, 'nox')
 
     def test_default_pollutant_is_pm25(self):
         url = reverse('api:v2:emissions:areas')

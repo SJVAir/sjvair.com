@@ -162,7 +162,8 @@ def area_values(scope, level, sector=None, compare=None):
             rows = rows.filter(facility__sector=sector)
         without_point = 0 if level == Region.Type.COUNTY else rows.filter(facility__point=None).count()
         return {
-            'level': level, 'unit': scope.pollutant.unit, 'facilities_without_point': without_point,
+            'level': level, 'year': scope.year, 'pollutant': scope.pollutant.key, 'unit': scope.pollutant.unit,
+            'facilities_without_point': without_point,
             'compare': compare or None, 'areas': result,
         }
     return cache.get_or_set(scope.key('areas', level, sector or '', compare or ''), compute, stats.CACHE_TIMEOUT)

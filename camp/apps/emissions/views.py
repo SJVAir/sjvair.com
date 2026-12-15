@@ -823,8 +823,8 @@ def facility_map_config(scope, *, mode='full', highlight=None, sector=None, para
     opens framed on them instead of the whole Valley.
     """
     params = dict(params) if params is not None else scope.params()
-    # The data URLs go to the API, whose default isn't the page's: always name
-    # the pollutant the page resolved (scope.params() leaves a default out).
+    # Always name the pollutant the page resolved (scope.params() leaves a
+    # default out), so the map can't draw one pollutant under another's legend.
     if not scope.toxics:
         params.setdefault('pollutant', scope.pollutant.key)
     if sector:
