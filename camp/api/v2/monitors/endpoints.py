@@ -26,6 +26,7 @@ from camp.apps.entries.models import BaseEntry, PM25
 from camp.apps.entries.stages import STAGE_DESCRIPTIONS, Stage
 from camp.apps.entries.tasks import data_export
 from camp.apps.entries.utils import get_entry_model_by_name
+from camp.apps.monitors.cimis.scales import WEATHER_NOTES, get_weather_scales
 from camp.apps.monitors.models import LatestEntry, Monitor
 from camp.utils.forms import LatLonForm
 from camp.utils.datetime import make_aware
@@ -323,6 +324,16 @@ class MonitorMetaEndpoint(CachedEndpointMixin, MonitorMetaPayload):
             # save). Accepted 2026-12-08: thousands of widget clients load this
             # on every page view, and the edits are rare.
             response['Cache-Control'] = 'public, max-age=3600'
+        return response
+
+
+class MonitorWeatherMeta(generics.Endpoint):
+    """The weather scales and the note on how the stations measure."""
+
+    def get(self, request, *args, **kwargs):
+        scales = {s.id: s.to_json() for s in get_weather_scales()}
+        response = http.Http200({'data': {'scales': scales, 'notes': WEATHER_NOTES}})
+        response['Cache-Control'] = 'public, max-age=3600'
         return response
 
 
