@@ -1383,6 +1383,17 @@ class MonitorListDatasetTests(TestCase):
         view.kwargs = {}
         return view.get_view_cache_key()
 
+    def test_list_cache_keys_unchanged(self):
+        # Captured from main (b8f9d7f7): moving the dataset handling into
+        # DatasetParamMixin must not move any list entry to a new key.
+        base = 'camp.api.v2.monitors.endpoints.MonitorList|v:1'
+        assert self.cache_key() == base
+        assert self.cache_key(dataset='air-quality') == base
+        assert self.cache_key(dataset='weather') == (
+            base + '|q:978b937a598afa9a63ee845a7c8ccb14e222be6c')
+        assert self.cache_key(dataset='weather', type='cimis') == (
+            base + '|q:a5fa423cd99222ac1c8ba4441d90e68a2149f207')
+
     def test_air_quality_dataset_shares_default_cache_key(self):
         # The catalog advertises ?dataset=air-quality; it must read the prewarmed bare list.
         assert self.cache_key(dataset='air-quality') == self.cache_key()
@@ -1403,17 +1414,17 @@ class MonitorListDatasetTests(TestCase):
         response, _ = self.get(dataset='nope', _cc='')
         assert response.status_code == 400
 
-    def test_closest_current_unchanged(self):
+    def test_closest_ignores_dataset(self):
+        # current/ takes ?dataset= (test_current_dataset.py); closest/ ignores it.
         from camp.apps.calibrations.models import DefaultCalibration
         DefaultCalibration.objects.get_or_create(monitor_type='cimis', entry_type='temperature')
         self.cimis.create_entry(entry_models.Temperature, timestamp=timezone.now(), value=Decimal('70.0'))
         kwargs = {'entry_type': 'temperature'}
         params = {'latitude': 36.7378, 'longitude': -119.7871, 'dataset': 'weather'}
-        for view, name in ((closest_monitor, 'monitor-closest'), (current_data, 'current-data')):
-            url = reverse(f'api:v2:monitors:{name}', kwargs=kwargs)
-            response = view(self.factory.get(url, params), **kwargs)
-            assert response.status_code == 200
-            assert str(self.cimis.pk) not in [m['id'] for m in get_response_data(response)['data']]
+        url = reverse('api:v2:monitors:monitor-closest', kwargs=kwargs)
+        response = closest_monitor(self.factory.get(url, params), **kwargs)
+        assert response.status_code == 200
+        assert str(self.cimis.pk) not in [m['id'] for m in get_response_data(response)['data']]
 
     def test_weather_dataset_cached_separately(self):
         # Warm the default entry first, then ask for weather without clearing.

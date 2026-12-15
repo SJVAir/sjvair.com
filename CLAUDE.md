@@ -98,7 +98,11 @@ docker compose run --rm web python manage.py loaddata default-calibrations.yaml
 ```
 
 Re-run whenever the fixture changes. To publish a new pair, add a row to the
-fixture (blank `calibration` = default stage) and reload.
+fixture (blank `calibration` = default stage) and reload. This switch governs the default
+(air-quality) `current/`; `?dataset=weather` uses `ENTRY_CONFIG` instead.
+`camp/api/v2/monitors/tests/test_current_pin.py`'s `BaseCurrentData` is a frozen copy of the
+pre-`dataset` default path; a deliberate change to default `current/` output must update it in the
+same change.
 
 ## VOZbox PM Cleanup
 
@@ -259,7 +263,11 @@ zones are missing there; see SJVAPCD Forecast Setup).
   highest 8-hour averages", "Average of 24-hour averages"; `null` otherwise).
 - **Domain meta endpoints** (each a catalog `meta_url`): `calheatscore/meta/`, `hms/meta/` and
   `forecasts/meta/` return scales keyed by catalog entry-type id (forecasts also lists the
-  zones with their regions). `pesticides/meta/` lists `categories` (with `in_use`),
+  zones with their regions). `monitors/weather/meta/` returns weather `scales` keyed by entry-type id
+  from `camp/apps/monitors/cimis/scales.py` (temperature, humidity, dewpoint, windspeed and
+  precipitation, the last a day's total), plus `notes.siting`; it is the catalog's weather `meta_url`.
+  `monitors/meta/` stays scale-less for weather on purpose: scales there would add bands to the
+  dashboard's weather charts. `pesticides/meta/` lists `categories` (with `in_use`),
   `iarc_groups`, `methods` (the use records' G/A/F/O/none, not SprayDays' notice methods),
   `narrows` and `placeholder_chemicals`; it's both pesticide datasets' `meta_url`. It also serves
   `notes` (every health note in `datafiles/pesticide-health-notes.yaml`, keyed:
@@ -799,7 +807,7 @@ Two versioned REST APIs at `/api/1.0/` and `/api/2.0/`, built on `django-resticu
 
 - `GET /api/2.0/monitors/` — all monitors
 - `GET /api/2.0/monitors/{type}/closest/` — nearest monitors by lat/lon
-- `GET /api/2.0/monitors/{type}/current/` — monitors with recent healthy data
+- `GET /api/2.0/monitors/{type}/current/` — monitors with recent healthy data. `?dataset=` as on the monitor list: `air-quality` (default; shares the default cache entry) or `weather`, which lists CIMIS stations whose type produces the entry type, with the raw default-stage reading and no `DefaultCalibration` needed. Unknown or blank is a 400. The weather URLs are not prewarmed.
 - `GET /api/2.0/monitors/{type}/at/` — monitors with data as of a historical timestamp (`?timestamp=`, `?region=`, `?bbox=`)
 - `GET /api/2.0/monitors/{id}/entries/{type}/` — paginated entry list
 - `GET /api/2.0/monitors/{id}/entries/{type}.csv` — CSV export

@@ -188,6 +188,8 @@ class DatasetCatalogTests(TestCase):
         assert by_id['pesticide-notices']['meta_url'] == reverse('api:v2:pesticides:pesticides-meta')
         assert by_id['forecasts']['meta_url'] == reverse('api:v2:forecasts:forecast-meta')
         assert by_id['calheatscore']['meta_url'] == reverse('api:v2:calheatscore:calheatscore-meta')
+        assert by_id['weather']['meta_url'] == reverse('api:v2:monitors:weather-meta')
+        assert by_id['air-quality']['meta_url'] == reverse('api:v2:monitors:monitor-meta')
 
     def test_domain_scale_labels_match_catalog(self):
         scales = [

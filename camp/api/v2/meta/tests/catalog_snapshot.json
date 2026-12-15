@@ -523,7 +523,7 @@
    "id": "weather",
    "label": "Weather",
    "license": "",
-   "meta_url": "/api/2.0/monitors/meta/",
+   "meta_url": "/api/2.0/monitors/weather/meta/",
    "monitor_types": [
     "cimis"
    ],
