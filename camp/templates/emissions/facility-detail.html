@@ -46,8 +46,13 @@ so a per-chemical change rarely says anything.
         <p class="title">{{ headline.value|amount:headline.pollutant }}{% if not headline.pollutant.weighted %} <span class="is-size-5">{{ headline.pollutant.unit_label }}</span>{% endif %}</p>
         <p class="stat-note">{% if headline.county_rank %}#{{ headline.county_rank|intcomma }} of {{ headline.county_count|intcomma }} in {{ facility.county.name }}{% endif %}</p>
         {% else %}
+        {% if pollutant.key == 'pm25' %}
+        <p class="title has-text-grey-light is-size-4">No CARB estimate</p>
+        <p class="stat-note">for {{ shown_year }}</p>
+        {% else %}
         <p class="title has-text-grey-light">None</p>
         <p class="stat-note">not reported</p>
+        {% endif %}
         {% endif %}
     </div></div>
     {% if top_toxic %}
@@ -123,6 +128,7 @@ so a per-chemical change rarely says anything.
         <p class="has-text-grey">No criteria pollutants reported in {{ shown_year }}.</p>
         {% endif %}
         {% if unreported %}<p class="has-text-grey is-size-7">Not reported in {{ shown_year }}: {% for unreported_pollutant in unreported %}{{ unreported_pollutant.label }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+        {% if no_pm25_estimate %}<p class="has-text-grey is-size-7">No CARB estimate of PM2.5 for {{ shown_year }}.</p>{% endif %}
     </div>
     {% if show_trend or changes %}
     <div class="column">

@@ -4,8 +4,52 @@ from django.core.cache import cache
 from django.test import TestCase
 
 from camp.apps.emissions.models import EmissionsRecord, Facility, ToxicEmission
+from camp.apps.emissions.tests import publish_pm25
 from camp.apps.emissions.tests.test_areas import AROUND_PLANT, make
 from camp.apps.regions.models import Region
+
+
+class Pm25DisplayTests(TestCase):
+    fixtures = ['regions.yaml', 'emissions.yaml']
+
+    def setUp(self):
+        cache.clear()
+        publish_pm25()
+
+    def detail(self, name):
+        cache.clear()
+        return self.client.get(Facility.objects.get(name=name).get_absolute_url()).content.decode()
+
+    def headline(self, content):
+        block = content[content.index('class="level is-mobile stat-row box facility-stats'):]
+        return block[:block.index('</div></div>')]
+
+    def test_a_zero_is_an_estimate_under_a_thousandth_of_a_ton(self):
+        EmissionsRecord.objects.filter(facility__name='TEST PLANT', year=2024).update(pm25=0)
+        content = self.detail('TEST PLANT')
+        assert 'under 0.001' in self.headline(content)
+        assert 'None' not in self.headline(content) and 'not reported' not in self.headline(content)
+        listed = content[content.index('Not reported in 2024:'):] if 'Not reported in 2024:' in content else ''
+        assert 'PM2.5' not in listed[:listed.index('</p>')] if listed else True
+        assert 'No CARB estimate' not in content
+
+    def test_no_estimate_says_so_not_not_reported(self):
+        # The fixture's TEST GAS STATION has a 2024 record with no PM2.5.
+        content = self.detail('TEST GAS STATION')
+        assert 'No CARB estimate' in self.headline(content)
+        assert 'not reported' not in self.headline(content)
+        assert 'No CARB estimate of PM2.5 for 2024.' in content
+        listed = content[content.index('Not reported in 2024:'):] if 'Not reported in 2024:' in content else ''
+        assert 'PM2.5' not in listed[:listed.index('</p>')] if listed else True
+
+    def test_another_pollutant_with_no_value_is_still_not_reported(self):
+        cache.clear()
+        content = self.client.get(Facility.objects.get(name='TEST CEMENT').get_absolute_url(), {'pollutant': 'rog'}).content.decode()
+        assert 'None' in self.headline(content) and 'not reported' in self.headline(content)
+
+    def test_the_map_is_told_the_pollutant_for_its_popups(self):
+        content = self.detail('TEST PLANT')
+        assert re.search(r'data-pollutant="pm25"', content)
 
 
 class FacilityHeaderTests(TestCase):

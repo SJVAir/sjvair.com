@@ -1229,6 +1229,10 @@
     // value is checked directly rather than through it.
     var noneReported = p.value === null || p.value === undefined || !(p.value > 0);
     var value = noneReported ? 'none reported' : valueText(p.value, this.data.unit);
+    if (noneReported && this.data.pollutant === 'pm25') {
+      // CARB rounds PM2.5 to 0.001 t: a 0 is an estimate under that, a null is no estimate.
+      value = p.value === 0 ? 'under 0.001 ' + escapeHtml(this.data.unit) + '/yr' : 'no CARB estimate';
+    }
     var compare = this.legendData && this.legendData.compare;
     var changeLine = '';
     if (compare) {

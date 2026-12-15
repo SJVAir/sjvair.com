@@ -471,18 +471,26 @@ class FacilityDetail(ScopeMixin, vanilla.TemplateView):
         toxics_rows = stats.facility_toxics(facility, shown_year)
         weighted = [row for row in toxics_rows if row['has_cancer_value'] and row['share']]
         trend = stats.by_year(scope, facility=facility)
+
+        def reported(row):
+            # A value, or CARB's PM2.5 of 0 (its rounding of under 0.0005 t: an estimate, not a missing one).
+            return bool(row['value']) or (row['pollutant'].key == 'pm25' and row['value'] is not None)
+
+        no_pm25_estimate = any(row['pollutant'].key == 'pm25' and row['value'] is None for row in ranks)
         return super().get_context_data(
             facility=facility,
             # The stat row: the page's pollutant for this facility (its row
             # in the ranks table, None if it reported none) and its newest
             # greenhouse-gas report.
-            headline=next((row for row in ranks if row['pollutant'].key == scope.pollutant.key and row['value']), None),
+            headline=next((row for row in ranks if row['pollutant'].key == scope.pollutant.key and reported(row)), None),
             ghg_latest=ghg_card[0] if ghg_card else None,
             district=facility.air_district,
             shown_year=shown_year,
             # Pollutants it reported get a row; the rest are named in one line under the table.
-            ranks=[row for row in ranks if row['value']],
-            unreported=[row['pollutant'] for row in ranks if not row['value']],
+            ranks=[row for row in ranks if reported(row)],
+            # PM2.5 with no CARB estimate is its own line ("No CARB estimate"), not "not reported".
+            unreported=[row['pollutant'] for row in ranks if not reported(row) and row['pollutant'].key != 'pm25'],
+            no_pm25_estimate=no_pm25_estimate,
             trend=trend,
             # The trend chart only when the page's pollutant is a criteria one this facility has reported.
             show_trend=not scope.pollutant.toxic and any(point['value'] for point in trend),
@@ -904,6 +912,7 @@ def facility_map_config(scope, *, mode='full', highlight=None, sector=None, para
         'label': scope.pollutant.label,
         'name': scope.pollutant.name,
         'unit': scope.pollutant.unit,
+        'pollutant': scope.pollutant.key,
         'sector': sector or '',
         'sector_label': Facility.Sector(sector).label if sector else '',
         'level_options': [(level, label) for level, label in (
