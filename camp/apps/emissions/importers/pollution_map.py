@@ -12,6 +12,9 @@ Etiquette: one request a second at most, only facilities we already hold, and
 once a year when CARB publishes. The report prefix (`a24_cei_facems_geoid`)
 changes with each release, so `discover_report` reads the current one off the
 map page and `PINNED_REPORT` is the fallback.
+
+The body isn't strict JSON; `parse_response` tolerates leading-dot numbers
+(`.716`) and PHP-escaped apostrophes (`\'`).
 """
 
 import json
@@ -40,6 +43,9 @@ MAX_RETRY_AFTER = 600
 REPORT_RE = re.compile(r'rpt=(a\d{2}_cei_facems_geoid)')
 # A string literal (left alone) or a number with a leading dot (`.716`, `-.5`).
 LEADING_DOT_RE = re.compile(r'"(?:[^"\\]|\\.)*"|(?<![\w.])(-?)\.(\d)')
+
+# PHP escapes apostrophes inside strings (`"Reno\'S Mart"`), which JSON forbids.
+ESCAPED_QUOTE_RE = re.compile(r"(?<!\\)\\'")
 
 
 class ReportError(Exception):
@@ -87,6 +93,7 @@ def parse_response(text):
         body = body[:-1].rstrip()
     if body.endswith(')'):
         body = body[:-1]
+    body = ESCAPED_QUOTE_RE.sub("'", body)
     body = LEADING_DOT_RE.sub(_fix_leading_dots, body)
     try:
         table = json.loads(body, parse_float=Decimal)

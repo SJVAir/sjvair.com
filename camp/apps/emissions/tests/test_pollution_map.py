@@ -74,6 +74,10 @@ class ClientTests(TestCase):
         with pytest.raises(pollution_map.ReportError):
             pollution_map.parse_response(ragged)
 
+    def test_php_escaped_apostrophe_is_accepted(self):
+        rows = pollution_map.parse_response(BODY.replace('"Four Bar C Farms Inc"', '"Reno\\\'S Mega Mart"'))
+        assert rows[0]['FNAME'] == "Reno'S Mega Mart"
+
     def test_broken_body_is_a_report_error(self):
         for text in (BROKEN, '<html>error</html>', '([["YEAR","CO"]]);'):
             with pytest.raises(pollution_map.ReportError):
