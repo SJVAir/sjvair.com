@@ -57,12 +57,12 @@ _DEWPOINT = [
 # Beaufort force 0-5 as separate steps; `strong` groups forces 6-7, `gale` is force 8 and up.
 _WINDSPEED = [
     ('calm', _('Calm'), 0, 1, '#d9d9d9', _('Smoke rises straight up.')),
-    ('light-air', _('Light air'), 1, 4, '#efedf5', _('Smoke drifts; leaves barely move.')),
-    ('light-breeze', _('Light breeze'), 4, 8, '#dadaeb', _('You can feel wind on your face; leaves rustle.')),
-    ('gentle-breeze', _('Gentle breeze'), 8, 13, '#bcbddc', _('Leaves and small twigs move constantly.')),
-    ('moderate-breeze', _('Moderate breeze'), 13, 19, '#9e9ac8', _('Dust and loose paper blow around; small branches move.')),
-    ('fresh-breeze', _('Fresh breeze'), 19, 25, '#807dba', _('Small trees sway.')),
-    ('strong', _('Strong'), 25, 39, '#6a51a3', _('Large branches and whole trees move; walking into the wind is hard.')),
+    ('light-air', _('Light air'), 1, 4, '#cbc9e2', _('Smoke drifts; leaves barely move.')),
+    ('light-breeze', _('Light breeze'), 4, 8, '#bcbddc', _('You can feel wind on your face; leaves rustle.')),
+    ('gentle-breeze', _('Gentle breeze'), 8, 13, '#9e9ac8', _('Leaves and small twigs move constantly.')),
+    ('moderate-breeze', _('Moderate breeze'), 13, 19, '#807dba', _('Dust and loose paper blow around; small branches move.')),
+    ('fresh-breeze', _('Fresh breeze'), 19, 25, '#6a51a3', _('Small trees sway.')),
+    ('strong', _('Strong'), 25, 39, '#54278f', _('Large branches and whole trees move; walking into the wind is hard.')),
     ('gale', _('Gale'), 39, None, '#3f007d', _('Twigs break off trees; walking against the wind is very difficult.')),
 ]
 

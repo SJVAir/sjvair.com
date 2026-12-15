@@ -143,12 +143,12 @@ builder confirms the NWS page and its wording, and sets `source` to it):
 | key | label | min | max | color |
 |---|---|---|---|---|
 | `calm` | Calm | 0 | 1 | `#d9d9d9` |
-| `light-air` | Light air | 1 | 4 | `#efedf5` |
-| `light-breeze` | Light breeze | 4 | 8 | `#dadaeb` |
-| `gentle-breeze` | Gentle breeze | 8 | 13 | `#bcbddc` |
-| `moderate-breeze` | Moderate breeze | 13 | 19 | `#9e9ac8` |
-| `fresh-breeze` | Fresh breeze | 19 | 25 | `#807dba` |
-| `strong` | Strong | 25 | 39 | `#6a51a3` |
+| `light-air` | Light air | 1 | 4 | `#cbc9e2` |
+| `light-breeze` | Light breeze | 4 | 8 | `#bcbddc` |
+| `gentle-breeze` | Gentle breeze | 8 | 13 | `#9e9ac8` |
+| `moderate-breeze` | Moderate breeze | 13 | 19 | `#807dba` |
+| `fresh-breeze` | Fresh breeze | 19 | 25 | `#6a51a3` |
+| `strong` | Strong | 25 | 39 | `#54278f` |
 | `gale` | Gale | 39 | null | `#3f007d` |
 
 **`precipitation`** (in, "Precipitation"), bands for **a day's total**, SJVAir's own:
