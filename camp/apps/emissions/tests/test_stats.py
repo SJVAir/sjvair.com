@@ -281,12 +281,13 @@ class TrendChartDataTests(StatsTestCase):
         assert stats.county_context_trend(scope(county='fresno', toxics=1)) == []
 
     def test_sector_stack_keeps_the_largest_then_the_rest(self):
-        stack = stats.sector_stack(scope())
+        # NOx, which the fixture has for two years (PM2.5 has one, and a stack needs two).
+        stack = stats.sector_stack(scope(pollutant='nox'))
         assert stack['years'] == sorted(stack['years']) and len(stack['years']) >= 2
         labels = [row['label'] for row in stack['series']]
         assert len(stack['series']) <= stats.STACK_SECTORS + 1
         # Every year's parts add up to that year's total.
-        totals = {row['year']: row['value'] for row in stats.by_year(scope())}
+        totals = {row['year']: row['value'] for row in stats.by_year(scope(pollutant='nox'))}
         for i, year in enumerate(stack['years']):
             assert round(sum(row['values'][i] for row in stack['series']), 6) == round(totals[year], 6)
         assert labels[0]  # largest first, by name
@@ -360,7 +361,8 @@ class PrecursorTests(StatsTestCase):
         assert stats.totals(s)['value'] == 0.05
         assert stats.ranks(s) == {self.plant.pk: 1}
         assert [r.facility.name for r in stats.facility_table(s)] == ['TEST PLANT', 'TEST CEMENT']
-        assert stats.by_year(s, facility=self.plant) == [{'year': 2023, 'value': 0.0}, {'year': 2024, 'value': 0.05}]
+        # 2023 has no ammonia row at all: no data, not 0.
+        assert stats.by_year(s, facility=self.plant) == [{'year': 2024, 'value': 0.05}]
         sectors = {row['sector']: row['value'] for row in stats.sector_breakdown(s)}
         assert sectors['glass'] == 0.05 and sectors['cement-minerals'] == 0.0
 
@@ -455,3 +457,24 @@ class ExplicitPollutantTests(StatsTestCase):
 
     def test_resolve_scope_records_it(self):
         assert scope(pollutant='pm25').explicit and not scope().explicit and not scope(pollutant='bogus').explicit
+
+
+class NoEstimateYearTests(StatsTestCase):
+    """A year where every record is NULL (CARB has no PM2.5 for it) is no data, not zero."""
+
+    def test_by_year_leaves_out_a_year_with_no_value(self):
+        pm25 = [row['year'] for row in stats.by_year(scope(pollutant='pm25'))]
+        assert 2024 in pm25 and 2023 not in pm25
+        assert 2023 in [row['year'] for row in stats.by_year(scope(pollutant='nox'))]
+        assert 2023 not in [row['year'] for row in stats.by_year(scope(pollutant='pm25'), facility=self.plant)]
+
+    def test_sector_trends_leave_out_a_year_with_no_value(self):
+        trends = stats.sector_trends(scope(pollutant='pm25'))
+        assert trends and all(row['year'] != 2023 for points in trends.values() for row in points)
+
+    def test_the_change_sentence_does_not_say_down_100_percent(self):
+        from camp.apps.emissions.templatetags.emissions_explorer import year_change
+
+        assert year_change(stats.by_year(scope(pollutant='pm25')), 2024) == ''
+        assert year_change([{'year': 2023, 'value': None}, {'year': 2024, 'value': 3.0}], 2024) == ''
+        assert year_change([{'year': 2023, 'value': 4.0}, {'year': 2024, 'value': 3.0}], 2024) == 'down 25% from 2023'

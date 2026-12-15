@@ -595,6 +595,11 @@ def county_breakdown(scope, *, sector=None):
 
 
 def by_year(scope, *, facility=None, sector=None):
+    """
+    [{'year', 'value'}] by year for the scope's pollutant (or one facility's or
+    sector's). A year with no value at all (every record NULL: CARB has made no
+    PM2.5 estimate for it yet) is left out rather than shown as 0.
+    """
     def compute():
         if facility is not None:
             queryset = EmissionsRecord.objects.filter(facility=facility).annotate(raw=value_expr(scope.pollutant))
@@ -603,12 +608,16 @@ def by_year(scope, *, facility=None, sector=None):
             if sector:
                 queryset = queryset.filter(facility__sector=sector)
         rows = queryset.values('year').annotate(value=Sum('raw')).order_by('year')
-        return [{'year': row['year'], 'value': float(row['value'] or 0) * scale(scope.pollutant, row['year'])} for row in rows]
+        return [
+            {'year': row['year'], 'value': float(row['value']) * scale(scope.pollutant, row['year'])}
+            for row in rows if row['value'] is not None
+        ]
     extra = f'facility-{facility.pk}' if facility is not None else f'sector-{sector or ""}'
     return cache.get_or_set(scope.key('by-year', extra), compute, CACHE_TIMEOUT)
 
 
 def sector_trends(scope):
+    """{sector: [{'year', 'value'}]}; a sector-year with no value at all is left out, not shown as 0."""
     def compute():
         rows = (
             valued(scope, all_years=True)
@@ -618,8 +627,10 @@ def sector_trends(scope):
         )
         result = {}
         for row in rows:
+            if row['value'] is None:
+                continue
             result.setdefault(row['facility__sector'], []).append(
-                {'year': row['year'], 'value': float(row['value'] or 0) * scale(scope.pollutant, row['year'])}
+                {'year': row['year'], 'value': float(row['value']) * scale(scope.pollutant, row['year'])}
             )
         return result
     return cache.get_or_set(scope.key('sector-trends'), compute, CACHE_TIMEOUT)

@@ -294,7 +294,8 @@ class FacilityDetailTests(ViewTestCase):
 
 class SectorTests(ViewTestCase):
     def test_list(self):
-        content = self.get('sector-list').content.decode()
+        # NOx has two years in the fixture, enough for a sparkline (PM2.5 has one).
+        content = self.get('sector-list', params={'pollutant': 'nox'}).content.decode()
         assert 'Cement, concrete &amp; minerals' in content
         assert '<svg class="sparkline"' in content
 

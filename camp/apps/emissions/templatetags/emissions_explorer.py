@@ -108,7 +108,7 @@ def sic_title(sic):
 
 
 def _change_sentence(by_year, year):
-    if year is None or year not in by_year or (year - 1) not in by_year or not by_year[year - 1]:
+    if year is None or by_year.get(year) is None or not by_year.get(year - 1):
         return ''
     pct = (by_year[year] - by_year[year - 1]) / by_year[year - 1] * 100
     if abs(pct) < 0.5:
