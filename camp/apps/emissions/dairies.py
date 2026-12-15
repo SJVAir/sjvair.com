@@ -43,8 +43,9 @@ CEPAM_SOURCE = 'LIVESTOCK HUSBANDRY'
 CEPAM_SUBCATEGORY = 'DAIRY CATTLE'
 CEPAM_NOTE = 'CARB county inventory, dairy cattle: animals and manure only, not feed or silage'
 # The explorer pollutants CARB reports for dairy cattle (its NOx, SOx and CO
-# are zero; CEPAM's PM2.5 has no explorer pollutant). ROG is the fallback.
-POLLUTANT_KEYS = ('rog', 'pm', 'pm10', 'tog')
+# are zero; CEPAM's PM2.5 rows are the same pm25 column the explorer uses).
+# ROG is the fallback.
+POLLUTANT_KEYS = ('rog', 'pm', 'pm10', 'pm25', 'tog')
 DEFAULT_POLLUTANT = 'rog'
 # CADD tracked fewer Valley dairies before this year (1,309, then 1,558).
 COVERAGE_CHANGE_YEAR = 2019
@@ -523,7 +524,7 @@ def resolve_scope(params):
     had to change. A year CADD doesn't cover falls back to CADD's latest; a
     pollutant dairies don't report (NOx, SOx, CO, any toxic) to ROG; minor
     sources don't apply. A value missing from the URL falls back quietly (the
-    explorer's default pollutant is NOx, which dairies don't report).
+    explorer's own default is PM2.5 or NOx; dairies default to ROG).
     """
     notes = []
     known = years()

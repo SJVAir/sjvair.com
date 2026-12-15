@@ -452,6 +452,14 @@ class DairyEndpointTests(TestCase):
             response = self.get('dairy-counties', params)
             assert response.status_code == 400 and 'error' in response.json(), params
 
+    def test_counties_accept_pm25(self):
+        dairy_inventory(self.fresno, rog=2.0)
+        response = self.get('dairy-counties', {'year': 2023, 'pollutant': 'pm25'})
+        assert response.status_code == 200
+        assert response.json()['pollutant'] == 'pm25'
+        # The 400 for a pollutant dairies don't report lists pm25 among the choices.
+        assert 'pm25' in self.get('dairy-counties', {'pollutant': 'nox'}).json()['error']
+
     def test_detail(self):
         DairyHerd.objects.filter(dairy=self.big, year=2023).update(milk_cows_ref_code='2a')
         response = self.get('dairy-detail', sqid=self.big.sqid)

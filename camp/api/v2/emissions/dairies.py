@@ -28,7 +28,7 @@ def get_year(request):
 def get_pollutant(request):
     raw = (request.GET.get('pollutant') or '').strip() or dairies.DEFAULT_POLLUTANT
     if raw not in dairies.POLLUTANT_KEYS:
-        return None, f"pollutant must be one of {', '.join(dairies.POLLUTANT_KEYS)}: CARB reports no NOx, SOx, CO or toxics for dairy cattle."
+        return None, f"pollutant must be one of {', '.join(dairies.POLLUTANT_KEYS)}: CARB reports no NOx, SOx, CO or toxics for dairy cattle (PM2.5 is available)."
     return POLLUTANTS[raw], None
 
 
