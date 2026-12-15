@@ -529,7 +529,8 @@ class ClosestMonitor(MonitorMixin, EntryTypeMixin, generics.ListEndpoint):
 
 class CurrentData(DatasetParamMixin, CachedEndpointMixin, MonitorMixin, EntryTypeMixin, generics.ListEndpoint):
     """
-    List monitors with recent, healthy data for the specified entry type. Suitable for map display.
+    List monitors with recent data for the specified entry type, health-gated on PM2.5 only on the
+    default path. Suitable for map display.
 
     `?dataset=` picks the monitors: absent or `air-quality` (the default) lists the public
     monitors that publish the entry type; an opt-in dataset (a value of
