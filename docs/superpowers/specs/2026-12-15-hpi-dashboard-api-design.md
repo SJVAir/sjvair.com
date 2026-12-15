@@ -340,7 +340,7 @@ The dashboard's Map needed two small things in the meta reply:
 - `texts.no_score_label`: "No HPI score", a short legend label for tracts with no HPI score (the
   longer `not_scored` text stays for cards).
 - A top-level `outline` scale (not inside `scales`): one level, `least-healthy`, "Least healthy 25% of
-  California tracts", colour `#7a0177`, `value` 1, `opacity` 0. The Map draws it as an outline around
+  California tracts", colour `#dd3497`, `value` 1, `opacity` 0. The Map draws it as an outline around
   the least healthy tracts. Nothing else changes.
 
 ## Deploy

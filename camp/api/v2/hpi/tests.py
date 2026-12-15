@@ -197,7 +197,7 @@ class HPI3MetaTests(TestCase):
         level = outline['levels'][0]
         assert level['key'] == 'least-healthy'
         assert level['label'] == outline['label']
-        assert level['color'] == '#7a0177'
+        assert level['color'] == '#dd3497'
         assert level['value'] == 1
         assert level['opacity'] == 0
 

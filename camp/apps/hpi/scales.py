@@ -18,8 +18,9 @@ SOURCE = {
 _PERCENTILE_COLORS = ('#ffffcc', '#a1dab4', '#41b6c4', '#2c7fb8', '#253494')
 _PURPLES = ('#f2f0f7', '#cbc9e2', '#9e9ac8', '#756bb1', '#54278f')
 
-# Outline for the least healthy quarter of tracts: ColorBrewer RdPu's darkest
-_OUTLINE_COLOR = '#7a0177'
+# Outline for the least healthy quarter of tracts: ColorBrewer RdPu; at least 3:1 contrast on
+# light and dark map backgrounds
+_OUTLINE_COLOR = '#dd3497'
 
 _FIFTHS = (0, 0.2, 0.4, 0.6, 0.8, None)
 _FIFTH_KEYS = ('0-20', '20-40', '40-60', '60-80', '80-100')

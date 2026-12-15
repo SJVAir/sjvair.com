@@ -49,7 +49,7 @@ def test_outline_scale_is_one_level_for_least_healthy():
     assert len(s.levels) == 1
     level = s.levels[0]
     assert (level.key, level.color, level.tier, level.value, level.opacity) == (
-        'least-healthy', '#7a0177', None, 1, 0
+        'least-healthy', '#dd3497', None, 1, 0
     )
     assert str(level.label) == str(s.label) == 'Least healthy 25% of California tracts'
     assert 'hpi-outline' not in get_hpi_scales()
