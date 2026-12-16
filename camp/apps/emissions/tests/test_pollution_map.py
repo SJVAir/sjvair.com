@@ -564,7 +564,7 @@ class ImportCommandTests(TestCase):
                 name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
                 metadata_year=2024, point=plant.point,
             )
-        self.later_bodies['10_SJV_SJU_1'] = EMPTY
+        self.later_bodies['15_MD_KER_2'] = EMPTY
         with pytest.raises(CommandError, match='25 empty responses in a row'):
             self.run_command()
         assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
@@ -580,7 +580,7 @@ class ImportCommandTests(TestCase):
 
     def test_a_stopped_empty_streak_leaves_its_facilities_unmarked(self):
         copies = self.add_copies(30)
-        self.later_bodies['10_SJV_SJU_1'] = EMPTY
+        self.later_bodies['15_MD_KER_2'] = EMPTY
         with pytest.raises(CommandError, match='25 empty responses in a row'):
             self.run_command()
         marked = Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='')
@@ -600,19 +600,19 @@ class ImportCommandTests(TestCase):
         assert marked.count() == 30
         notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
         assert notes['remaining'] == 0 and notes['complete'] is True
-        # Facility 1 was asked again as the canary, once.
-        assert self.facility_requests().count('10_SJV_SJU_1') == 2
+        # Facility 3, the last to answer with rows, was asked again as the canary, once.
+        assert self.facility_requests().count('15_MD_KER_2') == 2
 
     def test_an_empty_canary_stops_the_run_with_the_streak_unmarked(self):
         copies = self.add_copies(30)
-        self.later_bodies['10_SJV_SJU_1'] = EMPTY
+        self.later_bodies['15_MD_KER_2'] = EMPTY
         with pytest.raises(CommandError, match='25 empty responses in a row'):
             self.run_command()
         assert not Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').exists()
 
     def test_a_failing_canary_stops_the_run(self):
         copies = self.add_copies(30)
-        self.later_bodies['10_SJV_SJU_1'] = BROKEN
+        self.later_bodies['15_MD_KER_2'] = BROKEN
         with pytest.raises(CommandError, match='25 empty responses in a row'):
             self.run_command()
         assert not Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').exists()
@@ -627,6 +627,36 @@ class ImportCommandTests(TestCase):
         with pytest.raises(CommandError, match='25 empty responses in a row'):
             self.run_command()
         assert not Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').exists()
+
+    def test_a_kept_facility_is_never_the_canary(self):
+        # Facility 1 holds the report and PM2.5 from an older answer, but CARB answers empty for it now.
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.filter(pk=1).update(pollution_map_report=report)
+        self.bodies['10_SJV_SJU_1'] = EMPTY
+        copies = self.add_copies(30)
+        self.run_command()
+        assert '10_SJV_SJU_1' not in self.facility_requests()
+        assert self.facility_requests().count('15_MD_KER_2') == 2
+        assert Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').count() == 30
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['canary'] == '15_MD_KER_2'
+
+    def test_the_canary_can_come_from_a_previous_run(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.filter(pk__in=[1, 2, 3]).update(pollution_map_report=report)
+        SourceImport.objects.create(source=pollution_map.SOURCE, version=report, notes={'canary': '15_MD_KER_2'})
+        copies = self.add_copies(30)
+        self.run_command()
+        assert self.facility_requests().count('15_MD_KER_2') == 1
+        assert Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').count() == 30
+        # Nothing answered with rows this run, so it stamps no canary of its own.
+        assert 'canary' not in SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
+
+    def test_a_canary_from_another_release_is_not_used(self):
+        Facility.objects.filter(pk__in=[1, 2, 3]).update(pollution_map_report='a24_cei_facems_geoid')
+        SourceImport.objects.create(source=pollution_map.SOURCE, version='a23_cei_facems_geoid', notes={'canary': '15_MD_KER_2'})
+        self.add_copies(30)
+        with pytest.raises(CommandError, match='25 empty responses in a row'):
+            self.run_command()
 
     def test_a_broken_empty_streak_marks_its_facilities(self):
         copies = self.add_copies(5)

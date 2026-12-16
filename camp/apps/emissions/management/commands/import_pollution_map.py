@@ -172,6 +172,8 @@ class Command(BaseCommand):
         # if the streak stops the run instead, they stay unmarked and a rerun fetches them again.
         pending = []
         first_failed = None
+        # The last facility that answered with rows: it proves CARB still serves this release (the canary).
+        last_good = None
         last_start = None
         try:
             for facility in queryset:
@@ -221,6 +223,7 @@ class Command(BaseCommand):
                         pending.append(facility.pk)
                     else:
                         empty_streak = no_success = 0
+                        last_good = geoid
                         self.mark_pending(pending, report)
                     counts['kept'] += kept
                     counts['records_set'] += set_count
@@ -237,10 +240,10 @@ class Command(BaseCommand):
                     raise CommandError(f'{no_success} failures in a row with no success between them; re-run to resume')
                 if empty_streak >= MAX_CONSECUTIVE_EMPTY:
                     # Either CARB is failing quietly or these facilities are genuinely absent from the release.
-                    # A facility that already holds this report with PM2.5 tells which: if CARB still answers
-                    # for it, the streak is real absences. Asked once per streak (the next trip needs 25 more).
+                    # A facility that returned rows for this report tells which: if CARB still answers for it,
+                    # the streak is real absences. Asked once per streak (the next trip needs 25 more).
                     last_start = self.wait(pause, last_start)
-                    if not self.canary_is_healthy(report):
+                    if not self.canary_is_healthy(report, last_good):
                         raise CommandError(f'{empty_streak} empty responses in a row; CARB may be failing quietly. Re-run to resume')
                     self.mark_pending(pending, report)
                     empty_streak = 0
@@ -272,7 +275,8 @@ class Command(BaseCommand):
         last_year = EmissionsRecord.objects.filter(pm25__isnull=False).aggregate(year=Max('year'))['year'] if complete else None
         SourceImport.objects.create(
             source=pollution_map.SOURCE, version=report,
-            notes={**counts, 'report': report, 'remaining': remaining, 'failed': failed_geoids, 'complete': complete, 'last_year': last_year, 'agreement': agreement},
+            notes={**counts, 'report': report, 'remaining': remaining, 'failed': failed_geoids, 'complete': complete, 'last_year': last_year, 'agreement': agreement,
+                   **({'canary': last_good} if last_good else {})},
         )
         if counts['fetched'] or complete:
             stats.clear_caches()
@@ -295,19 +299,27 @@ class Command(BaseCommand):
             self.stdout.write(f'{year} rank agreement with CARB: {", ".join(parts)}')
 
     @staticmethod
-    def canary_is_healthy(report):
+    def canary_geoid(report, last_good):
         """
-        Does CARB still answer with data for a facility that already holds this report and has PM2.5?
-        Always the lowest pk, so every run asks about the same one. False when there is none, or it
-        fails or comes back empty.
+        A facility known to have returned rows for this release: the latest one this run fetched, else the
+        one an earlier run for the same release stamped as `canary`. Never a facility that merely holds
+        the release (CARB may have answered empty for it and its values are an older release's).
         """
-        canary = pollution_map.fetchable(
-            Facility.objects.filter(pollution_map_report=report, emissions__pm25__isnull=False)
-        ).select_related('air_district').order_by('pk').first()
+        if last_good:
+            return last_good
+        stamps = SourceImport.objects.filter(source=pollution_map.SOURCE, version=report).order_by('-pk')
+        for notes in stamps.values_list('notes', flat=True):
+            if isinstance(notes, dict) and notes.get('canary'):
+                return notes['canary']
+        return None
+
+    def canary_is_healthy(self, report, last_good):
+        """Does CARB still answer with rows for the canary? False when there is none, or it fails or comes back empty."""
+        canary = self.canary_geoid(report, last_good)
         if canary is None:
             return False
         try:
-            return bool(pollution_map.fetch_facility(pollution_map.geoid(canary), report))
+            return bool(pollution_map.fetch_facility(canary, report))
         except (pollution_map.FetchError, pollution_map.ReportError):
             return False
 
