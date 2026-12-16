@@ -42,6 +42,19 @@ class Pm25DisplayTests(TestCase):
         listed = content[content.index('Not reported in 2024:'):] if 'Not reported in 2024:' in content else ''
         assert 'PM2.5' not in listed[:listed.index('</p>')] if listed else True
 
+    def test_an_area_with_no_facilities_is_not_under_a_thousandth(self):
+        EmissionsRecord.objects.update(pm25=None)
+        cache.clear()
+        county = Region.objects.get(type=Region.Type.COUNTY, slug='fresno')
+        content = self.client.get(county.get_emissions_url(), {'pollutant': 'pm25', 'year': 2024}).content.decode()
+        assert 'under 0.001' not in content
+
+    def test_a_facility_row_with_a_zero_is_under_a_thousandth(self):
+        EmissionsRecord.objects.filter(facility__name='TEST PLANT', year=2024).update(pm25=0)
+        cache.clear()
+        content = self.client.get('/tools/emissions/facilities/table/', {'pollutant': 'pm25', 'year': 2024}).content.decode()
+        assert 'under 0.001' in content
+
     def test_another_pollutant_with_no_value_is_still_not_reported(self):
         cache.clear()
         content = self.client.get(Facility.objects.get(name='TEST CEMENT').get_absolute_url(), {'pollutant': 'rog'}).content.decode()

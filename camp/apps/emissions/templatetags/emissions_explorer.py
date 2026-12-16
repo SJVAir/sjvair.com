@@ -55,10 +55,22 @@ def amount(value, pollutant):
     """A pollutant amount (already in its display unit) formatted: a percent for a weighted measure, else quantity()."""
     if pollutant.unit == 'share':
         return share_pct(pollutant.display(value))
-    if pollutant.key == 'pm25' and value is not None and float(value) == 0:
-        # CARB rounds PM2.5 to 0.001 t, so a 0 is an estimate under that, not "none".
-        return 'under 0.001'
     return quantity(pollutant.display(value))
+
+
+@register.filter
+def record_amount(value, pollutant):
+    """
+    amount() for one facility record's own value, never an aggregate. CARB
+    rounds PM2.5 to 0.001 t, so a record's 0 is an estimate under that and
+    its NULL is no estimate; an aggregate's 0 only means nothing was summed.
+    """
+    if pollutant.key == 'pm25':
+        if value is None:
+            return 'No CARB estimate'
+        if float(value) == 0:
+            return 'under 0.001'
+    return amount(value, pollutant)
 
 
 @register.filter

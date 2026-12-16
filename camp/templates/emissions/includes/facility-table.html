@@ -28,7 +28,7 @@ a column every row would repeat (views.uniform_columns; a sector page's Sector).
             {% if not hide_city %}<td class="cell-meta">{% if facility.city %}<a href="{{ facility.city.get_emissions_url }}{{ region_qs }}">{{ facility.city.name }}</a>{% else %}{{ facility.address.city|display_city|default:"—" }}{% endif %}</td>{% endif %}
             {% if not hide_county %}<td class="cell-meta">{% if facility.county %}<a href="{{ facility.county.get_emissions_url }}{{ region_qs }}">{{ facility.county.name|cut:" County" }}</a>{% endif %}</td>{% endif %}
             {% if not hide_sector %}<td class="cell-meta"><a href="{% url 'emissions:sector-detail' facility.sector %}{{ scope_qs }}">{{ facility.get_sector_display }}</a></td>{% endif %}
-            <td class="has-text-right cell-value"{% if record.value is not None and not pollutant.weighted %} data-unit="{{ pollutant.unit_label }}"{% endif %}>{{ record.value|amount:pollutant }}</td>
+            <td class="has-text-right cell-value"{% if record.value is not None and not pollutant.weighted %} data-unit="{{ pollutant.unit_label }}"{% endif %}>{{ record.value|record_amount:pollutant }}</td>
         </tr>
         {% endwith %}
         {% empty %}

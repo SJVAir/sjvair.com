@@ -7,12 +7,20 @@ from camp.apps.emissions.templatetags.emissions_explorer import amount, share_pc
 
 
 class AmountTests(TestCase):
-    def test_pm25_zero_is_under_the_rounding_not_none(self):
+    def test_an_aggregate_pm25_zero_reads_as_before(self):
         pm25 = POLLUTANTS['pm25']
-        assert tags.amount(0, pm25) == 'under 0.001'
+        assert tags.amount(0, pm25) == '0.0'
         assert tags.amount(0.0004, pm25) == '<0.1'
         assert tags.amount(None, pm25) == '—'
-        assert tags.amount(0, POLLUTANTS['nox']) == '0.0'
+
+    def test_a_record_pm25_zero_is_under_the_rounding_and_none_is_no_estimate(self):
+        pm25 = POLLUTANTS['pm25']
+        assert tags.record_amount(0, pm25) == 'under 0.001'
+        assert tags.record_amount(None, pm25) == 'No CARB estimate'
+        assert tags.record_amount(0.0004, pm25) == '<0.1'
+        assert tags.record_amount(12.34, pm25) == '12.3'
+        nox = POLLUTANTS['nox']
+        assert tags.record_amount(0, nox) == '0.0' and tags.record_amount(None, nox) == '—'
 
     def test_tons(self):
         # Whole from 100 up (a decimal there is false precision), else one decimal.
