@@ -63,7 +63,7 @@ def _levels(keys, labels, colors, bounds):
 
 def get_hpi_scale(field: HPIField) -> Scale:
     if field.percentile:
-        units = 'percentile'
+        units = ''
         levels = _levels(_FIFTH_KEYS, _PERCENTILE_LABELS, _PERCENTILE_COLORS, _FIFTHS)
     elif field.id == 'hpi-population':
         units = 'people'

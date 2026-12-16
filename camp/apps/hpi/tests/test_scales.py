@@ -10,7 +10,7 @@ def test_one_scale_per_field_with_matching_id_and_label():
 
 def test_percentile_template():
     s = get_hpi_scale(FIELDS_BY_ID['hpi-pm25'])
-    assert s.units == 'percentile' and s.kind == 'range'
+    assert s.units == '' and s.kind == 'range'
     assert s.source == SOURCE
     assert [l.key for l in s.levels] == ['0-20', '20-40', '40-60', '60-80', '80-100']
     assert [l.color for l in s.levels] == ['#ffffcc', '#a1dab4', '#41b6c4', '#2c7fb8', '#253494']
