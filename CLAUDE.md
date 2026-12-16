@@ -337,7 +337,8 @@ zones are missing there; see SJVAPCD Forecast Setup).
   scale level's color and label, computed from `aqi_value`; the stored `aqi_category` is only
   for the admin.
 - **Catalog** (`meta/datasets/`): each entry type has `display` hints (`precision`, `chart`,
-  `y_min`) and a top-level `aggregate`: how its values roll up over time, `sum` (weather
+  `y_min`, `format`: `null` shows the value as is; HPI sets `percent` (a 0-1 fraction: multiply by
+  100 before adding units `%`), `number` or `currency`) and a top-level `aggregate`: how its values roll up over time, `sum` (weather
   precipitation/eto/etr, pesticide use, spray notices), `mean` (other monitor types, TEMPO), or
   `null` (never: wind direction, scores, categories, forecasts, fire, emissions). Clients read it,
   not `chart`, to pick the summary statistic. Monitor types are `mean` unless listed in

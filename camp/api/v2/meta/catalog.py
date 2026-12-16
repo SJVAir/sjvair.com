@@ -96,7 +96,9 @@ def _entry(id, label, kind, units, resolutions, aggregate, display=None, **extra
         'units': units,
         'resolutions': resolutions,
         'aggregate': aggregate,
-        'display': display or display_for(id, kind),
+        # format: null shows the value as is; 'percent' is a 0-1 fraction, shown x100 with
+        # units '%'; 'number' and 'currency' show as is (only HPI sets one).
+        'display': {'format': None, **(display or display_for(id, kind))},
         'retired': None,
         **extra,
     }
@@ -196,7 +198,7 @@ STATIC_DATASETS = {
         ['tract'],
         [
             _other(f.id, f.label, f.units, [], None,
-                   display={'precision': f.precision, 'chart': None, 'y_min': None})
+                   display={'precision': f.precision, 'chart': None, 'y_min': None, 'format': f.format})
             for f in HPI_FIELDS
         ],
         meta_url=lambda: reverse('api:v2:hpi:hpi3-meta'),
