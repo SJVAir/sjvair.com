@@ -268,7 +268,7 @@ with a percentile is shaded by its percentile; a context field by its value. `{d
 Three templates; each field's scale is its template with `id` = the entry type and `label` = the
 field's label (so `test_domain_scale_labels_match_catalog`'s rule holds).
 
-- **Percentile** (every field with a percentile; units "percentile", kind `range`, source
+- **Percentile** (every field with a percentile; units "" (dropped 2026-12-15, so the legend title is the field's label), kind `range`, source
   PHASoCal, `tier` `null` throughout: no severity). Five levels on the 0–1 percentile, half-open:
   `0-20` "Healthier than 0–20% of California tracts", `20-40`, `40-60`, `60-80`, `80-100`
   (top `max` null). Colours, light to dark as conditions get healthier, from ColorBrewer's
