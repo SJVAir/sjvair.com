@@ -13,7 +13,7 @@ import pytest
 
 from camp.apps.emissions.importers import pollution_map
 from camp.apps.emissions.management.commands.import_pollution_map import MAX_CONSECUTIVE_NO_DATA, MAX_FAILED
-from camp.apps.emissions import stats
+from camp.apps.emissions import audit, stats
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport
 from camp.apps.regions.models import Region
 
@@ -658,20 +658,29 @@ class ImportCommandTests(TestCase):
             self.statuses[pollution_map.geoid(facility)] = 404
         assert self.run_to_the_end()['complete'] is False
 
-    def test_failed_and_empty_marks_of_a_newer_release_refuse_an_older_one(self):
+    def test_failed_and_empty_marks_of_a_newer_release_do_not_refuse_an_older_one(self):
         Facility.objects.filter(pk=1).update(pollution_map_report='failed:a25_cei_facems_geoid')
-        with pytest.raises(CommandError, match='older'):
-            self.run_command(report='a24_cei_facems_geoid')
-        Facility.objects.filter(pk=1).update(pollution_map_report='')
         Facility.objects.filter(pk=2).update(pollution_map_report='empty:a25_cei_facems_geoid')
+        self.run_command(report='a24_cei_facems_geoid')
+        assert self.facility_requests() != []
+        assert Facility.objects.get(pk=1).pollution_map_report == 'a24_cei_facems_geoid'
+
+    def test_a_newer_release_with_values_refuses_an_older_one_and_the_audit_still_reports_on_it(self):
+        Facility.objects.filter(pk=1).update(pollution_map_report='a25_cei_facems_geoid')
         with pytest.raises(CommandError, match='older'):
             self.run_command(report='a24_cei_facems_geoid')
         assert self.facility_requests() == []
+        Facility.objects.filter(pk=1).update(pollution_map_report='failed:a25_cei_facems_geoid')
+        assert pollution_map.newest_report_with_values() is None
+        assert pollution_map.newest_marked_report() == 'a25_cei_facems_geoid'
+        step = next(step for step in audit.audit() if step.command == 'import_pollution_map')
+        assert 'a25_cei_facems_geoid' in step.found
 
     def test_newest_stored_report_ignores_marks_that_name_no_release(self):
         Facility.objects.filter(pk=1).update(pollution_map_report='failed:zz')
         Facility.objects.filter(pk=2).update(pollution_map_report='a24_cei_facems_geoid')
-        assert pollution_map.newest_stored_report() == 'a24_cei_facems_geoid'
+        assert pollution_map.newest_report_with_values() == 'a24_cei_facems_geoid'
+        assert pollution_map.newest_marked_report() == 'a24_cei_facems_geoid'
 
     def test_the_streak_of_empties_that_trips_the_stop_is_retried_next_run(self):
         report = 'a24_cei_facems_geoid'

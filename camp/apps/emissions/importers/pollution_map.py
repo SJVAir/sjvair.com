@@ -175,7 +175,15 @@ def mark_report(mark):
     return report if REPORT_NAME_RE.fullmatch(report) else None
 
 
-def newest_stored_report():
+def newest_report_with_values():
+    """The newest release with a facility holding its rows (a plain `R` mark), or None. Failed and empty marks don't count."""
+    from camp.apps.emissions.models import Facility
+
+    marks = Facility.objects.exclude(pollution_map_report='').values_list('pollution_map_report', flat=True).distinct()
+    return max((mark for mark in marks if REPORT_NAME_RE.fullmatch(mark)), default=None)
+
+
+def newest_marked_report():
     """The newest release named by any facility mark (rows, empty or failed), or None."""
     from camp.apps.emissions.models import Facility
 

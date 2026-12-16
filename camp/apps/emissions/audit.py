@@ -130,7 +130,7 @@ def points_to_clear():
 def _pollution_map_report():
     """The newest release named on a facility mark (so a stopped run on a newer one counts), else the newest stamp's, else None."""
     stamp = _stamp(pollution_map_importer.SOURCE)
-    report = pollution_map_importer.newest_stored_report()
+    report = pollution_map_importer.newest_marked_report()
     if report is None and stamp:
         report = (stamp.notes or {}).get('report') or stamp.version
     return stamp, report or None

@@ -48,7 +48,7 @@ class Command(BaseCommand):
         parser.add_argument('--report', help='The release to fetch (aNN_cei_facems_geoid), instead of the one the map page names')
 
     def find_report(self, options):
-        """The release to fetch: --report, else the highest one the map page names; never older than one already stored."""
+        """The release to fetch: --report, else the highest one the map page names; never older than one already holding values."""
         report = options['report']
         if report:
             if not pollution_map.REPORT_NAME_RE.fullmatch(report):
@@ -60,7 +60,7 @@ class Command(BaseCommand):
                 raise CommandError(f'Could not read the map page ({error}); name the release with --report.')
             if report is None:
                 raise CommandError('The map page names no active report; name the release with --report.')
-        newest = pollution_map.newest_stored_report()
+        newest = pollution_map.newest_report_with_values()
         if newest is not None and report < newest:
             raise CommandError(f'{report} is older than {newest}, which is already stored; fetching it would overwrite newer values.')
         return report

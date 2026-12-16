@@ -49,7 +49,7 @@ heroku run -a <app> -- python manage.py renew_earthdata_token
 
 ### CARB facility PM2.5 (`import_pollution_map`)
 
-- Once a year, after CARB publishes a new Pollution Mapping Tool release (report prefix changes, e.g. a24 to a25). The command reads the highest active release off the map page, retrying like a facility fetch. If it still cannot, it stops and asks for `--report aNN_cei_facems_geoid`. It refuses a release older than one already stored.
+- Once a year, after CARB publishes a new Pollution Mapping Tool release (report prefix changes, e.g. a24 to a25). The command reads the highest active release off the map page, retrying like a facility fetch. If it still cannot, it stops and asks for `--report aNN_cei_facems_geoid`. It refuses a release older than one with facilities holding its rows (a plain `R` mark); `failed:` and `empty:` marks of a newer release, say from a mistyped `--report`, don't count.
 - Run after `import_ceidars` for the same year. It only fills facilities we already hold. Run it again after a later `import_ceidars` adds a year: the import unmarks a facility when it adds a record, so the bare command fetches just those.
 - About 9,900 facilities at 1 request per second, so about 2.75 hours.
 
