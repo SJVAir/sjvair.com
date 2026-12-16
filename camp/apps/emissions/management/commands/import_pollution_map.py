@@ -168,7 +168,9 @@ class Command(BaseCommand):
             'unmatched_years': 0, 'pm_mismatch': 0, 'kept': 0,
         }
         failed_geoids = []
-        no_data = 0
+        no_data = prior_failures = 0
+        # Facilities marked `empty:report` during the current no-data streak (a stop turns them into failures).
+        streak_empties = []
         last_start = None
         try:
             for facility in queryset:
@@ -177,19 +179,34 @@ class Command(BaseCommand):
                     counts['no_basin'] += 1
                     continue
                 last_start = self.wait(pause, last_start)
+                previous = facility.pollution_map_report
                 try:
                     rows = pollution_map.fetch_facility(geoid, report)
                     set_count, unmatched, mismatches, kept = self.apply(facility, rows, report, first_year)
                 except (pollution_map.FetchError, pollution_map.ReportError, *APPLY_ERRORS) as error:
                     counts['failed'] += 1
                     failed_geoids.append(geoid)
-                    self.stderr.write(f'{geoid}: {error}')
-                    self.mark(facility, pollution_map.failed_mark(report))
+                    if isinstance(error, pollution_map.FetchError):
+                        self.stderr.write(str(error))
+                    else:
+                        self.stderr.write(f'{geoid}: {error!r}')
+                    # A facility already done for this report keeps its mark (a --refresh that fails
+                    # must not downgrade good values).
+                    if previous not in pollution_map.done_marks(report):
+                        self.mark(facility, pollution_map.failed_mark(report))
                     # A facility that already failed for this report is expected to fail again: it says
-                    # nothing about whether CARB is working.
-                    if not facility.prior_failed:
+                    # nothing about whether CARB is working, but a run of only those stops too.
+                    if facility.prior_failed:
+                        prior_failures += 1
+                        if prior_failures >= MAX_CONSECUTIVE_NO_DATA:
+                            raise CommandError(
+                                f'{prior_failures} facilities in a row failed again (last: {geoid}); CARB may be failing. Re-run to resume'
+                            )
+                    else:
+                        prior_failures = 0
                         no_data += 1
                 else:
+                    prior_failures = 0
                     counts['fetched'] += 1
                     counts['kept'] += kept
                     counts['records_set'] += set_count
@@ -197,10 +214,15 @@ class Command(BaseCommand):
                     counts['pm_mismatch'] += mismatches
                     if rows:
                         no_data = 0
+                        streak_empties = []
                     else:
                         counts['empty'] += 1
                         no_data += 1
+                        streak_empties.append(facility)
                 if no_data >= MAX_CONSECUTIVE_NO_DATA:
+                    # The empties of this streak may be CARB failing in disguise: retry them next run.
+                    for empty_facility in streak_empties:
+                        self.mark(empty_facility, pollution_map.failed_mark(report))
                     raise CommandError(
                         f'{no_data} facilities in a row gave no data (last: {geoid}); CARB may be failing. Re-run to resume'
                     )
