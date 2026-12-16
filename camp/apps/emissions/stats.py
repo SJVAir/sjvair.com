@@ -37,8 +37,10 @@ from camp.apps.regions.models import Region
 # Bump when the shape of anything cached here changes. Bumped to 2 for the
 # weighted-toxics rewrite (values(), totals()['value'] and area totals now
 # read from ToxicEmission through value_expr()/scale() instead of the ten
-# named columns). Bumped to 3 because totals gain a `pm25` key.
-CACHE_VERSION = 3
+# named columns). Bumped to 3 because totals gain a `pm25` key. Bumped to 4
+# because by_year()/sector_trends() now drop years with no value (null PM2.5)
+# and area_values() gained year and pollutant.
+CACHE_VERSION = 4
 # No expiry: everything cached under it carries the generation, which every
 # import bumps, so nothing can go stale -- and with a day, the first visitor
 # each day waited on the slowest aggregates (11 s for a facility page).
