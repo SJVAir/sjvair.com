@@ -11,7 +11,7 @@ Run on Heroku as `heroku run -a <app> -- python manage.py <command>`. For long j
 | **BEFORE IT EXPIRES** | | | | |
 | NASA Earthdata token (TEMPO) | `renew_earthdata_token` | Every 60 days; reminder email at 10 days or less left | Interactive `heroku run` (prompts) | TEMPO ingest fails (401) once it lapses |
 | **YEARLY** | | | | |
-| CARB facility PM2.5 | `import_pollution_map` | After CARB posts a new Pollution Mapping Tool release | Detached dyno, ~2.75 h | After `import_ceidars`. PM2.5 becomes the default only after a full run finishes |
+| CARB facility PM2.5 | `import_pollution_map` | After CARB posts a new Pollution Mapping Tool release | Detached dyno, ~2.75 h | After `import_ceidars`. PM2.5 becomes the default only after a full run finishes; check `audit_emissions_imports` |
 | CEIDARS facilities | `import_ceidars --year YYYY` | When CARB posts a new inventory year | Detached dyno | Run first; others build on it |
 | Toxic contaminants per facility | `import_toxics --year YYYY` | Same year as CEIDARS | Detached dyno | After `import_ceidars` |
 | County inventory (CEPAM) | `import_cepam --year YYYY` | Same year as CEIDARS | Detached dyno | Accepts a range, e.g. 2010-2024 |
@@ -58,10 +58,11 @@ heroku run:detached -a <app> -- python manage.py import_pollution_map
 heroku run -a <app> -- python manage.py audit_emissions_imports
 ```
 
-- Resumable: if the dyno is killed, run the same command again. It skips facilities already fetched for this report.
-- PM2.5 becomes the explorer's default for a year only after one run has fetched every facility for a release, the run's newest PM2.5 year reaches that year (stamped as `last_year`), and the year has PM2.5. A new year stays on NOx until the next full run finishes. `--limit`, `--facility` and runs that stop early never do that.
-- A header-only response from CARB never wipes values a facility already has. Such a facility is marked fetched only once a real response follows; after 25 empty responses in a row the run re-fetches a canary: the last facility that answered with rows for this release, in this run, else the one an earlier run for the same release stamped as `canary` in its notes (a facility that only holds older values is never used). If CARB still answers for it, the streak is genuine absences and the run marks them fetched and carries on; if the canary is empty or fails, or none exists yet, the run stops and those facilities stay unmarked, so the rerun fetches them again.
-- A facility CARB refuses for good (a 4xx) or answers with an unreadable body is skipped, not fatal: it is listed in the run summary and in the import's notes (`failed`), stays unmarked, and the next run retries it, after the facilities it hasn't fetched yet; a facility the last run listed as failed that fails again is listed again but doesn't count toward the streak limits below. A full run with at most 10 of them still counts as complete (so PM2.5 can become the default); more than 10 does not. Ten transient failures (5xx, timeouts), 25 unreadable facilities in a row, 25 failures of any kind in a row with no successful response between them, or 25 empty responses (see below), stop the run: run it again to resume.
+- Each facility is marked for the release R in `pollution_map_report`: `R` (CARB's rows written), `empty:R` (CARB answered with a header only; values the facility already has are kept), or `failed:R` (a 4xx, an unreadable body, a 5xx or timeout after the retries, or values that would not save; nothing written).
+- Resumable: run the same command again. It skips `R` and `empty:R` facilities and fetches the rest, the `failed:R` ones last.
+- One stop rule: 25 facilities in a row with no data (empty or failed) stop the run; rows reset the count. A facility that was already `failed:R` when the run began and fails again does not count (and does not reset it). Run it again to resume.
+- PM2.5 becomes the explorer's default for a year only after a run over every facility (no `--limit` or `--facility`) leaves nothing unfetched but at most 10 `failed:R` facilities, the run's newest PM2.5 year reaches that year (stamped as `last_year`), and the year has PM2.5. A new year stays on NOx until then.
+- `audit_emissions_imports` counts the marks: OK once a complete run is stamped, nothing is unfetched and at most 10 failed (listed). PARTIAL (run the bare command) otherwise. If more than 5% of the answers were empty it asks you to check a few of them at CARB: CARB may have answered empty in error, and `--refresh` fetches everything again.
 - Flags: `--pause SECONDS` (default 1.0), `--refresh` (refetch all), `--limit N` (0 fetches nothing), `--facility <sqid>` (repeatable), `--report NAME` (the release, when the map page cannot be read).
 
 ### Emissions order

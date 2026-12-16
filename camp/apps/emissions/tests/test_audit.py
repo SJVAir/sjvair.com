@@ -34,7 +34,8 @@ class AuditTests(TestCase):
         SourceImport.objects.create(source='pollution-map', version='a24_cei_facems_geoid', notes={'report': 'a24_cei_facems_geoid'})
         Facility.objects.filter(pk=1).update(pollution_map_report='a24_cei_facems_geoid')
         step = self.steps()['import_pollution_map']
-        assert step.status == audit.PARTIAL and any('2 facilities left' in note for note in step.notes)
+        assert step.status == audit.PARTIAL and step.fix == 'python manage.py import_pollution_map'
+        assert any('2 facilities not fetched yet' in note for note in step.notes)
 
     def test_pollution_map_needs_a_full_run_even_when_every_facility_holds_the_report(self):
         report = 'a24_cei_facems_geoid'
@@ -50,39 +51,52 @@ class AuditTests(TestCase):
         SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True})
         # A later partial run doesn't undo it.
         SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': False})
-        assert self.steps()['import_pollution_map'].status == audit.OK
-
-    def test_pollution_map_partial_with_an_old_stamp_that_counted_its_failures(self):
-        report = 'a24_cei_facems_geoid'
-        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'failed': 3})
-        Facility.objects.filter(pk=1).update(pollution_map_report=report)
         step = self.steps()['import_pollution_map']
-        assert step.status == audit.PARTIAL and not any('failed on the last run' in note for note in step.notes)
+        assert step.status == audit.OK and '3/3 facilities fetched for a24_cei_facems_geoid (3 with rows, 0 empty), 0 failed' in step.found
 
-    def test_pollution_map_ok_when_a_complete_run_only_left_facilities_that_fail_for_good(self):
+    def test_pollution_map_ok_with_a_few_failed_facilities_listed(self):
         report = 'a24_cei_facems_geoid'
         Facility.objects.update(pollution_map_report=report)
-        Facility.objects.filter(pk=2).update(pollution_map_report='')
+        Facility.objects.filter(pk=2).update(pollution_map_report=f'failed:{report}')
         geoid = pollution_map.geoid(Facility.objects.get(pk=2))
-        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True, 'failed': [geoid]})
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True})
         step = self.steps()['import_pollution_map']
         assert step.status == audit.OK and any(geoid in note for note in step.notes)
 
-    def test_pollution_map_partial_when_an_unmarked_facility_is_not_one_that_failed(self):
+    def test_pollution_map_partial_with_more_failed_facilities_than_allowed(self):
         report = 'a24_cei_facems_geoid'
         Facility.objects.update(pollution_map_report=report)
-        Facility.objects.filter(pk__in=[2, 3]).update(pollution_map_report='')
-        geoid = pollution_map.geoid(Facility.objects.get(pk=2))
-        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True, 'failed': [geoid]})
-        assert self.steps()['import_pollution_map'].status == audit.PARTIAL
+        with patch.object(audit, 'MAX_FAILED', 0):
+            Facility.objects.filter(pk=2).update(pollution_map_report=f'failed:{report}')
+            SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True})
+            step = self.steps()['import_pollution_map']
+        assert step.status == audit.PARTIAL and step.fix == 'python manage.py import_pollution_map'
 
-    def test_pollution_map_partial_when_no_complete_run_covers_the_failures(self):
+    def test_pollution_map_partial_when_a_facility_is_unfetched_even_after_a_complete_run(self):
         report = 'a24_cei_facems_geoid'
         Facility.objects.update(pollution_map_report=report)
         Facility.objects.filter(pk=2).update(pollution_map_report='')
-        geoid = pollution_map.geoid(Facility.objects.get(pk=2))
-        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': False, 'failed': [geoid]})
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True})
         assert self.steps()['import_pollution_map'].status == audit.PARTIAL
+
+    def test_pollution_map_warns_when_too_many_answers_were_empty(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.update(pollution_map_report=report)
+        Facility.objects.filter(pk=2).update(pollution_map_report=f'empty:{report}')
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True})
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.NEEDED and step.fix == 'python manage.py import_pollution_map --refresh'
+        assert any('--refresh' in note and 'empty' in note for note in step.notes)
+        with patch.object(audit, 'EMPTY_WARN_SHARE', 0.5):
+            assert self.steps()['import_pollution_map'].status == audit.OK
+
+    def test_pollution_map_ignores_old_stamp_notes(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.update(pollution_map_report=report)
+        for failed in (3, ['99_X_Y_1']):
+            SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True, 'failed': failed})
+            step = self.steps()['import_pollution_map']
+            assert step.status == audit.OK and not step.notes, failed
 
     def test_pollution_map_missing_without_any_fetch(self):
         step = self.steps()['import_pollution_map']

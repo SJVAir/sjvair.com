@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from camp.apps.emissions import cepam, locations
 from camp.apps.emissions.importers import pollution_map as pollution_map_importer
+from camp.apps.emissions.management.commands.import_pollution_map import MAX_FAILED
 from camp.apps.emissions.models import (
     AirComplianceFacility, CountyInventory, CountyNEI, Dairy, DairyHerd, DigesterGrant, EmissionsRecord, Facility,
     GHGReport, MethanePlume, MethaneSource, SourceImport, ToxicEmission, ToxicPollutant, Well,
@@ -32,6 +33,10 @@ NEI_YEARS = (2023,)  # The release importers/nei.py downloads.
 # Spearman rho, over at least this many facilities, our weights are suspect.
 RANK_AGREEMENT_FLOOR = 0.7
 RANK_AGREEMENT_MIN_PAIRS = 10
+
+# More than this share of import_pollution_map's answers for a release empty (header only) looks like CARB
+# answering empty in error rather than facilities it doesn't hold.
+EMPTY_WARN_SHARE = 0.05
 
 # The scheduled imports (tasks.py) and how old their newest run can be before
 # it's flagged: twice the schedule, so one missed run doesn't cry wolf.
@@ -127,50 +132,61 @@ def _pollution_map_report():
 
 
 def _pollution_map_fix(report):
-    """The bare command resumes facilities not yet fetched for `report`; once every one is, only --refresh fetches anything."""
-    unfetched = pollution_map_importer.fetchable(Facility.objects.exclude(pollution_map_report=report or '')).exists()
+    """The bare command fetches facilities not yet done for `report` (failed ones too); once every one is, only --refresh fetches anything."""
+    done = pollution_map_importer.done_marks(report) if report else []
+    unfetched = pollution_map_importer.fetchable(Facility.objects.exclude(pollution_map_report__in=done)).exists()
     return 'python manage.py import_pollution_map' if unfetched else 'python manage.py import_pollution_map --refresh'
 
 
-def _failed_geoids(notes):
-    """The geoids a stamp lists as failed; stamps from earlier builds stored a count there, which is no list."""
-    failed = (notes or {}).get('failed')
-    return failed if isinstance(failed, list) else []
-
-
 def pollution_map():
-    """import_pollution_map has fetched every facility for the newest release (it resumes where it stopped)."""
+    """
+    import_pollution_map's progress on the newest release, from the facility marks (`R` rows, `empty:R`,
+    `failed:R`, else not fetched): OK once a complete run is stamped, nothing is unfetched, at most
+    MAX_FAILED failed and at most EMPTY_WARN_SHARE of the answers were empty.
+    """
     command = 'import_pollution_map'
-    stamp, report = _pollution_map_report()
     fix = 'python manage.py import_pollution_map'
+    stamp, report = _pollution_map_report()
     fetchable = pollution_map_importer.fetchable(Facility.objects)
     total = fetchable.count()
-    done = fetchable.filter(pollution_map_report=report).count() if report else 0
-    found = f'{done:,}/{total:,} facilities fetched for {report or "no release"}; {_stamped(stamp)}'
-    if not done:
+    if not report:
+        return Step(command, MISSING, f'0/{total:,} facilities fetched for no release; {_stamped(stamp)}', fix)
+    marks = dict(fetchable.values_list('pollution_map_report').annotate(n=Count('pk')).values_list('pollution_map_report', 'n'))
+    rows = marks.get(report, 0)
+    empty = marks.get(pollution_map_importer.empty_mark(report), 0)
+    failed = marks.get(pollution_map_importer.failed_mark(report), 0)
+    unfetched = total - rows - empty - failed
+    found = (
+        f'{rows + empty:,}/{total:,} facilities fetched for {report} ({rows:,} with rows, {empty:,} empty), '
+        f'{failed:,} failed; {_stamped(stamp)}'
+    )
+    if not rows + empty:
         return Step(command, MISSING, found, fix)
-    if done < total:
-        notes = [f'{total - done:,} facilities left; re-run to resume']
-        failed = _failed_geoids(stamp.notes if stamp else None)
-        if failed:
-            notes.append(f'failed on the last run: {", ".join(map(str, failed))}')
-        # A complete run tolerates a few facilities that fail for good; they stay unmarked, with nothing left to do.
-        full = SourceImport.objects.filter(
-            source=pollution_map_importer.SOURCE, version=report, notes__complete=True,
-        ).first()
-        if full is not None:
-            tolerated = set(_failed_geoids(full.notes))
-            unmarked = [
-                pollution_map_importer.geoid(facility)
-                for facility in fetchable.exclude(pollution_map_report=report).select_related('air_district')
-            ]
-            if all(geoid in tolerated for geoid in unmarked):
-                return Step(command, OK, found, notes=[f'{len(unmarked):,} facilities fail for good at CARB: {", ".join(sorted(unmarked))}'])
+    notes = []
+    if failed:
+        geoids = sorted(
+            pollution_map_importer.geoid(facility)
+            for facility in fetchable.filter(pollution_map_report=pollution_map_importer.failed_mark(report)).select_related('air_district')
+        )
+        notes.append(f'failed: {", ".join(geoids)}')
+    complete = SourceImport.objects.filter(
+        source=pollution_map_importer.SOURCE, version=report, notes__complete=True,
+    ).exists()
+    if unfetched or failed > MAX_FAILED or not complete:
+        if unfetched:
+            notes.insert(0, f'{unfetched:,} facilities not fetched yet; re-run to resume')
+        if failed > MAX_FAILED:
+            notes.insert(0, f'more than {MAX_FAILED} failed; re-run to retry them')
+        if not complete:
+            notes.append('no full run has finished for this release; run the bare command (no --limit or --facility)')
         return Step(command, PARTIAL, found, fix, notes=notes)
-    # Every facility holds the report, but only a full run (not --limit chunks or --facility) makes PM2.5 the default.
-    if not SourceImport.objects.filter(source=pollution_map_importer.SOURCE, version=report, notes__complete=True).exists():
-        return Step(command, PARTIAL, found, fix, notes=['no full run has finished for this release; run the bare command (no --limit or --facility)'])
-    return Step(command, OK, found)
+    if empty / (rows + empty) > EMPTY_WARN_SHARE:
+        notes.insert(0, (
+            f'{empty / (rows + empty):.0%} of the answers were empty (over {EMPTY_WARN_SHARE:.0%}): CARB may have answered '
+            f'empty in error; check a few at CARB and rerun with --refresh'
+        ))
+        return Step(command, NEEDED, found, 'python manage.py import_pollution_map --refresh', notes=notes)
+    return Step(command, OK, found, notes=notes)
 
 
 def _figure(rho):

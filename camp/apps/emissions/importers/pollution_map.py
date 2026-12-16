@@ -56,11 +56,7 @@ class ReportError(Exception):
 
 
 class FetchError(Exception):
-    """CARB wouldn't answer: retries ran out, or a non-retryable status (`permanent`: asking again won't help)."""
-
-    def __init__(self, message, permanent=False):
-        super().__init__(message)
-        self.permanent = permanent
+    """CARB wouldn't answer: retries ran out, or a non-retryable status."""
 
 
 def discover_report(html):
@@ -141,7 +137,7 @@ def _get(url, label):
                 return response
             failure = f'HTTP {response.status_code}'
             if response.status_code != 429 and response.status_code < 500:
-                raise FetchError(f'{label}: {failure}', permanent=True)
+                raise FetchError(f'{label}: {failure}')
             retry_after = _retry_after(response)
         if attempt == len(BACKOFF):
             raise FetchError(f'{label}: gave up after {attempt + 1} tries ({failure})')
@@ -158,11 +154,29 @@ def find_report():
     return discover_report(_get(MAP_URL, 'map page').text)
 
 
+# A facility's `pollution_map_report` mark for a release R: `R` once CARB's rows are written, `empty:R` when
+# CARB answered with a header only (values kept), `failed:R` when it couldn't be fetched, read or written.
+# `R` and `empty:R` are done; `failed:R` is retried by the next run.
+def empty_mark(report):
+    return f'empty:{report}'
+
+
+def failed_mark(report):
+    return f'failed:{report}'
+
+
+def done_marks(report):
+    return [report, empty_mark(report)]
+
+
 def newest_stored_report():
-    """The highest `Facility.pollution_map_report` stored, or None."""
+    """The highest release whose rows are stored on a facility (a plain `R` mark), or None."""
     from camp.apps.emissions.models import Facility
 
-    reports = Facility.objects.exclude(pollution_map_report='').values_list('pollution_map_report', flat=True).distinct()
+    reports = (
+        Facility.objects.exclude(pollution_map_report='').exclude(pollution_map_report__contains=':')
+        .values_list('pollution_map_report', flat=True).distinct()
+    )
     return max(reports, default=None)
 
 

@@ -5,26 +5,17 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, transaction
-from django.db.models import Max, Min, Q
+from django.db.models import Case, IntegerField, Max, Min, Q, Value, When
 
 from camp.apps.emissions import stats
-from camp.apps.emissions.audit import _failed_geoids
 from camp.apps.emissions.importers import pollution_map
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport
 
-MAX_CONSECUTIVE_FAILURES = 10
-# Facilities that can't be fetched or read (a 4xx, an unparseable body) are skipped and listed; this many in a
-# row means the release, not the facilities, is bad.
-MAX_CONSECUTIVE_HARD_FAILURES = 25
-# A full run with more than this many of them is not complete.
+# Facilities in a row that gave no data (an empty answer or a failure) before the run stops. Failures of
+# facilities already marked failed for this report when the run began don't count (nor reset the count).
+MAX_CONSECUTIVE_NO_DATA = 25
+# A full run that leaves more facilities than this marked failed is not complete.
 MAX_FAILED = 10
-# A header-only response means "not at CARB"; a long run of them is more likely CARB misbehaving.
-MAX_CONSECUTIVE_EMPTY = 25
-# Failures of any kind in a row with no successful (non-empty) response between them. The per-kind limits
-# above reset each other, so failures that alternate between kinds would never trip them.
-MAX_CONSECUTIVE_NO_SUCCESS = 25
-# Unparseable facilities tolerated before any facility has worked, before the report itself is called bad.
-MAX_PROBE_FAILURES = 5
 # The signals that stop a run: a dyno restart (SIGTERM) or a dropped `heroku run` connection (SIGHUP).
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # CARB rounds PMT and PM2_5T to 0.001 t, so tiny differences aren't mismatches.
@@ -74,14 +65,12 @@ class Command(BaseCommand):
             raise CommandError(f'{report} is older than {newest}, which is already stored; fetching it would overwrite newer values.')
         return report
 
-    @staticmethod
-    def previously_failed(report):
-        """The geoids the latest import for this release listed as failed (a stamp from an earlier build may hold no list)."""
-        stamp = SourceImport.objects.filter(source=pollution_map.SOURCE, version=report).order_by('-pk').first()
-        return set(_failed_geoids(stamp.notes if stamp else None))
-
-    def facilities(self, report, options, previously_failed=()):
-        queryset = Facility.objects.select_related('air_district').order_by('pk')
+    def facilities(self, report, options):
+        """
+        The facilities to fetch. A bare run skips those marked done for `report` (`report`, `empty:report`)
+        and reaches the ones marked `failed:report` last, so a long run of them can't starve the rest.
+        """
+        queryset = Facility.objects.select_related('air_district')
         if options['limit'] is not None and options['limit'] < 0:
             raise CommandError('--limit must be 0 or more')
         sqids = list(dict.fromkeys(options['facility']))
@@ -92,12 +81,11 @@ class Command(BaseCommand):
             if unknown:
                 raise CommandError(f'Unknown facility: {", ".join(unknown)}')
         elif not options['refresh']:
-            queryset = queryset.exclude(pollution_map_report=report)
-            if previously_failed:
-                # A rerun reaches the facilities that failed for good last time after the unfetched ones, so a
-                # long run of known failures can't starve them (everything else keeps its pk order).
-                ordered = sorted(queryset, key=lambda facility: pollution_map.geoid(facility) in previously_failed)
-                return ordered if options['limit'] is None else ordered[:options['limit']]
+            queryset = queryset.exclude(pollution_map_report__in=pollution_map.done_marks(report))
+        queryset = queryset.annotate(prior_failed=Case(
+            When(pollution_map_report=pollution_map.failed_mark(report), then=Value(1)),
+            default=Value(0), output_field=IntegerField(),
+        )).order_by('prior_failed', 'pk')
         if options['limit'] is not None:
             queryset = queryset[:options['limit']]
         return queryset
@@ -110,12 +98,11 @@ class Command(BaseCommand):
                 pollution_map.time.sleep(remaining)
         return pollution_map.time.monotonic()
 
-    def apply(self, facility, rows, report, first_year, mark=True):
+    def apply(self, facility, rows, report, first_year):
         """
-        Write one facility's values and, unless `mark` is False, mark it fetched.
+        Write one facility's values and mark it `report` (or `empty:report` for a header-only answer).
         Returns (records set, unmatched years, PM mismatches, kept). An empty
-        response (header only) never nulls values the facility already has:
-        `kept` is True then.
+        response never nulls values the facility already has: `kept` is True then.
         """
         mine = {}
         for row in rows:
@@ -146,10 +133,13 @@ class Command(BaseCommand):
         with transaction.atomic():
             if not kept:
                 EmissionsRecord.objects.bulk_update(records, ['pm25', *SCORE_COLUMNS])
-            if mark:
-                facility.pollution_map_report = report
-                facility.save(update_fields=['pollution_map_report'])
+            self.mark(facility, report if rows else pollution_map.empty_mark(report))
         return set_count, unmatched, mismatches, kept
+
+    @staticmethod
+    def mark(facility, value):
+        facility.pollution_map_report = value
+        facility.save(update_fields=['pollution_map_report'])
 
     def handle(self, *args, **options):
         # A dyno restart sends SIGTERM and a dropped `heroku run` connection SIGHUP; turn them into
@@ -168,25 +158,17 @@ class Command(BaseCommand):
     def crawl(self, options):
         pause = options['pause']
         report = self.find_report(options)
-        previously_failed = self.previously_failed(report)
-        queryset = self.facilities(report, options, previously_failed)
+        queryset = self.facilities(report, options)
         first_year = EmissionsRecord.objects.aggregate(first=Min('year'))['first']
         # Only a run over every facility can publish PM2.5 as the default: not --limit, not --facility.
         full_run = options['limit'] is None and not options['facility']
 
         counts = {
-            'fetched': 0, 'not_found': 0, 'failures': 0, 'no_basin': 0, 'records_set': 0,
+            'fetched': 0, 'empty': 0, 'failed': 0, 'no_basin': 0, 'records_set': 0,
             'unmatched_years': 0, 'pm_mismatch': 0, 'kept': 0,
         }
-        streak = hard_streak = empty_streak = no_success = probe_failures = 0
-        # Facilities this run could not fetch or read for good (4xx, unparseable body); retried by later runs.
-        failed = []
-        # Facilities CARB answered with a header only, marked fetched once a real response ends the streak:
-        # if the streak stops the run instead, they stay unmarked and a rerun fetches them again.
-        pending = []
-        first_failed = None
-        # The last facility that answered with rows: it proves CARB still serves this release (the canary).
-        last_good = None
+        failed_geoids = []
+        no_data = 0
         last_start = None
         try:
             for facility in queryset:
@@ -197,91 +179,43 @@ class Command(BaseCommand):
                 last_start = self.wait(pause, last_start)
                 try:
                     rows = pollution_map.fetch_facility(geoid, report)
-                    set_count, unmatched, mismatches, kept = self.apply(facility, rows, report, first_year, mark=bool(rows))
-                except pollution_map.ReportError as error:
-                    counts['failures'] += 1
-                    streak = 0
-                    # Facilities that already failed last run are expected to fail again: they are
-                    # listed, but they say nothing about whether the report is bad.
-                    if geoid not in previously_failed:
-                        no_success += 1
-                        hard_streak += 1
-                    failed.append(facility)
+                    set_count, unmatched, mismatches, kept = self.apply(facility, rows, report, first_year)
+                except (pollution_map.FetchError, pollution_map.ReportError, *APPLY_ERRORS) as error:
+                    counts['failed'] += 1
+                    failed_geoids.append(geoid)
                     self.stderr.write(f'{geoid}: {error}')
-                    if not counts['fetched'] and not Facility.objects.filter(pollution_map_report=report).exists():
-                        probe_failures += 1
-                        first_failed = first_failed or geoid
-                        if probe_failures >= MAX_PROBE_FAILURES:
-                            raise self.bad_report(report, first_failed, probe_failures)
-                except pollution_map.FetchError as error:
-                    counts['failures'] += 1
-                    if geoid not in previously_failed:
-                        no_success += 1
-                    self.stderr.write(str(error))
-                    if error.permanent:
-                        streak = 0
-                        if geoid not in previously_failed:
-                            hard_streak += 1
-                        failed.append(facility)
-                    else:
-                        streak += 1
-                        hard_streak = 0
-                except APPLY_ERRORS as error:
-                    counts['failures'] += 1
-                    if geoid not in previously_failed:
-                        no_success += 1
-                    streak += 1
-                    hard_streak = 0
-                    self.stderr.write(f'{geoid}: {error!r}')
+                    self.mark(facility, pollution_map.failed_mark(report))
+                    # A facility that already failed for this report is expected to fail again: it says
+                    # nothing about whether CARB is working.
+                    if not facility.prior_failed:
+                        no_data += 1
                 else:
-                    streak = hard_streak = 0
                     counts['fetched'] += 1
-                    if not rows:
-                        counts['not_found'] += 1
-                        empty_streak += 1
-                        pending.append(facility.pk)
-                    else:
-                        empty_streak = no_success = 0
-                        last_good = geoid
-                        self.mark_pending(pending, report)
                     counts['kept'] += kept
                     counts['records_set'] += set_count
                     counts['unmatched_years'] += unmatched
                     counts['pm_mismatch'] += mismatches
-                if streak >= MAX_CONSECUTIVE_FAILURES:
-                    raise CommandError(f'{streak} failures in a row; re-run to resume')
-                if hard_streak >= MAX_CONSECUTIVE_HARD_FAILURES:
+                    if rows:
+                        no_data = 0
+                    else:
+                        counts['empty'] += 1
+                        no_data += 1
+                if no_data >= MAX_CONSECUTIVE_NO_DATA:
                     raise CommandError(
-                        f'{hard_streak} facilities in a row could not be read (last: {geoid}); '
-                        f'CARB may have changed the report. Re-run to resume'
+                        f'{no_data} facilities in a row gave no data (last: {geoid}); CARB may be failing. Re-run to resume'
                     )
-                if no_success >= MAX_CONSECUTIVE_NO_SUCCESS:
-                    raise CommandError(f'{no_success} failures in a row with no success between them; re-run to resume')
-                if empty_streak >= MAX_CONSECUTIVE_EMPTY:
-                    # Either CARB is failing quietly or these facilities are genuinely absent from the release.
-                    # A facility that returned rows for this report tells which: if CARB still answers for it,
-                    # the streak is real absences. Asked once per streak (the next trip needs 25 more).
-                    last_start = self.wait(pause, last_start)
-                    if not self.canary_is_healthy(report, last_good):
-                        raise CommandError(f'{empty_streak} empty responses in a row; CARB may be failing quietly. Re-run to resume')
-                    self.mark_pending(pending, report)
-                    empty_streak = 0
-            self.mark_pending(pending, report)
-            if probe_failures and not counts['fetched'] and not Facility.objects.filter(pollution_map_report=report).exists():
-                raise self.bad_report(report, first_failed, probe_failures)
         except BaseException:
             # Committed facility values must not hide behind cached aggregates, even when the run stops early.
             if counts['fetched']:
                 stats.clear_caches()
             raise
 
-        remaining = pollution_map.fetchable(Facility.objects.exclude(pollution_map_report=report)).count()
-        # Every facility fetched for this report by a run over all of them: what makes PM2.5 the default.
-        # A few facilities that fail for good (listed in `failed`, retried by later runs) don't stop that.
-        failed_geoids = [pollution_map.geoid(facility) for facility in failed]
-        left = pollution_map.fetchable(Facility.objects.exclude(pollution_map_report=report)).exclude(
-            pk__in=[facility.pk for facility in failed]).count()
-        complete = full_run and left == 0 and len(failed) <= MAX_FAILED
+        fetchable = pollution_map.fetchable(Facility.objects)
+        remaining = fetchable.exclude(pollution_map_report__in=pollution_map.done_marks(report)).count()
+        failed_total = fetchable.filter(pollution_map_report=pollution_map.failed_mark(report)).count()
+        # Every facility done for this report by a run over all of them is what makes PM2.5 the default;
+        # a few left marked failed (retried by later runs) don't stop that.
+        complete = full_run and remaining == failed_total and failed_total <= MAX_FAILED
         agreement = {}
         scored = Q(carb_cancer_score__isnull=False) | Q(carb_chronic_score__isnull=False) | Q(carb_acute_score__isnull=False)
         year = EmissionsRecord.objects.filter(scored).aggregate(year=Max('year'))['year']
@@ -294,21 +228,21 @@ class Command(BaseCommand):
         last_year = EmissionsRecord.objects.filter(pm25__isnull=False).aggregate(year=Max('year'))['year'] if complete else None
         SourceImport.objects.create(
             source=pollution_map.SOURCE, version=report,
-            notes={**counts, 'report': report, 'remaining': remaining, 'failed': failed_geoids, 'complete': complete, 'last_year': last_year, 'agreement': agreement,
-                   **({'canary': last_good} if last_good else {})},
+            notes={**counts, 'report': report, 'remaining': remaining, 'failed_geoids': failed_geoids,
+                   'complete': complete, 'last_year': last_year, 'agreement': agreement},
         )
         if counts['fetched'] or complete:
             stats.clear_caches()
 
         self.stdout.write(
-            f'{report}: {counts["fetched"]:,} facilities fetched ({counts["not_found"]:,} not at CARB, '
-            f'{counts["kept"]:,} kept as they were, '
-            f'{counts["failures"]:,} failed, {counts["no_basin"]:,} without an air basin), '
+            f'{report}: {counts["fetched"]:,} facilities fetched ({counts["empty"]:,} empty, '
+            f'{counts["kept"]:,} kept as they were), {counts["failed"]:,} failed, '
+            f'{counts["no_basin"]:,} without an air basin; '
             f'{counts["records_set"]:,} records set, {counts["unmatched_years"]:,} years without a record, '
             f'{counts["pm_mismatch"]:,} PM mismatches; {remaining:,} left'
         )
         if failed_geoids:
-            self.stdout.write(f'Could not fetch or read ({len(failed_geoids)}; later runs retry them): {", ".join(failed_geoids)}')
+            self.stdout.write(f'Failed ({len(failed_geoids)}; later runs retry them): {", ".join(failed_geoids)}')
         if complete:
             self.stdout.write('Every facility is fetched for this report: PM2.5 is now the default for years that have it.')
         if figures:
@@ -316,42 +250,3 @@ class Command(BaseCommand):
             for name, (rho, n) in figures.items():
                 parts.append(f'{name} {"n/a" if rho is None else f"{rho:.2f}"} over {n:,}')
             self.stdout.write(f'{year} rank agreement with CARB: {", ".join(parts)}')
-
-    @staticmethod
-    def canary_geoid(report, last_good):
-        """
-        A facility known to have returned rows for this release: the latest one this run fetched, else the
-        one an earlier run for the same release stamped as `canary`. Never a facility that merely holds
-        the release (CARB may have answered empty for it and its values are an older release's).
-        """
-        if last_good:
-            return last_good
-        stamps = SourceImport.objects.filter(source=pollution_map.SOURCE, version=report).order_by('-pk')
-        for notes in stamps.values_list('notes', flat=True):
-            if isinstance(notes, dict) and notes.get('canary'):
-                return notes['canary']
-        return None
-
-    def canary_is_healthy(self, report, last_good):
-        """Does CARB still answer with rows for the canary? False when there is none, or it fails or comes back empty."""
-        canary = self.canary_geoid(report, last_good)
-        if canary is None:
-            return False
-        try:
-            return bool(pollution_map.fetch_facility(canary, report))
-        except (pollution_map.FetchError, pollution_map.ReportError):
-            return False
-
-    @staticmethod
-    def mark_pending(pending, report):
-        """The streak of empty responses is over: those facilities are fetched."""
-        if pending:
-            Facility.objects.filter(pk__in=pending).update(pollution_map_report=report)
-            pending.clear()
-
-    @staticmethod
-    def bad_report(report, geoid, failures):
-        return CommandError(
-            f'{report} did not return a usable report for {failures} facilities in a row, the first {geoid}; '
-            f'nothing was written. If only some facilities are bad, skip them by naming others with --facility.'
-        )

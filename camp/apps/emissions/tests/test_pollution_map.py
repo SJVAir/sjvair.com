@@ -12,7 +12,7 @@ from django.test import TestCase
 import pytest
 
 from camp.apps.emissions.importers import pollution_map
-from camp.apps.emissions.management.commands.import_pollution_map import MAX_CONSECUTIVE_HARD_FAILURES, MAX_FAILED
+from camp.apps.emissions.management.commands.import_pollution_map import MAX_CONSECUTIVE_NO_DATA, MAX_FAILED
 from camp.apps.emissions import stats
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport
 from camp.apps.regions.models import Region
@@ -244,13 +244,13 @@ class ImportCommandTests(TestCase):
         assert record.pm25 == Decimal('0.9') and record.carb_cancer_score is not None
         assert EmissionsRecord.objects.get(facility_id=1, year=2023).pm25 == Decimal('0.7')
         notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
-        assert (notes['report'], notes['fetched'], notes['not_found'], notes['unmatched_years']) == ('a24_cei_facems_geoid', 3, 1, 1)
-        assert notes['pm_mismatch'] == 0 and notes['failures'] == 0 and notes['remaining'] == 0
-        assert set(Facility.objects.values_list('pollution_map_report', flat=True)) == {'a24_cei_facems_geoid'}
+        assert (notes['report'], notes['fetched'], notes['empty'], notes['unmatched_years']) == ('a24_cei_facems_geoid', 3, 1, 1)
+        assert notes['pm_mismatch'] == 0 and notes['failed'] == 0 and notes['failed_geoids'] == [] and notes['remaining'] == 0
+        assert set(Facility.objects.values_list('pollution_map_report', flat=True)) == {'a24_cei_facems_geoid', 'empty:a24_cei_facems_geoid'}
 
     def test_output_summary(self):
         out = self.run_command()
-        assert 'a24_cei_facems_geoid: 3 facilities fetched (1 not at CARB, 0 kept as they were, 0 failed, 0 without an air basin)' in out
+        assert 'a24_cei_facems_geoid: 3 facilities fetched (1 empty, 0 kept as they were), 0 failed, 0 without an air basin' in out
         assert '0 PM mismatches; 0 left' in out
         assert 'rank agreement with CARB' in out
 
@@ -284,18 +284,18 @@ class ImportCommandTests(TestCase):
         self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
         self.run_command()
         assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == Decimal('0.9')
-        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failures'] == 0
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 0
 
     def test_non_numeric_value_fails_only_that_facility(self):
         self.specs['10_SJV_SJU_1'][0] = (10, 'SJV', 'SJU', 1, 2024, 1.0, 'abc')
         self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
         before = EmissionsRecord.objects.get(facility_id=1, year=2024).pm25
         self.run_command()
-        assert Facility.objects.get(pk=1).pollution_map_report == ''
+        assert Facility.objects.get(pk=1).pollution_map_report == 'failed:a24_cei_facems_geoid'
         assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == before
         assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
         assert '10_SJV_SJU_1' in self.err.getvalue()
-        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failures'] == 1
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 1
 
     def test_rows_for_another_facility_are_ignored(self):
         self.specs['10_SJV_SJU_1'].append((11, 'SJV', 'SJU', 1, 2024, 5.0, 4.0))
@@ -316,19 +316,14 @@ class ImportCommandTests(TestCase):
         assert record.pm25 is None and record.carb_cancer_score is None
         assert EmissionsRecord.objects.get(facility_id=1, year=2023).pm25 == Decimal('0.7')
 
-    def test_failed_facility_is_not_marked(self):
-        self.statuses['15_SJV_SJU_2'] = 500
+    def test_a_failed_facility_is_marked_failed_and_its_values_kept(self):
+        self.statuses['15_MD_KER_2'] = 500
+        before = EmissionsRecord.objects.get(facility_id=3, year=2024).pm25
         self.run_command()
-        assert Facility.objects.get(pk=2).pollution_map_report == ''
+        assert Facility.objects.get(pk=3).pollution_map_report == 'failed:a24_cei_facems_geoid'
+        assert EmissionsRecord.objects.get(facility_id=3, year=2024).pm25 == before
         notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
-        assert notes['failures'] == 1 and notes['failed'] == [] and notes['remaining'] == 1
-
-    def test_broken_report_is_a_command_error(self):
-        self.bodies = {key: BROKEN for key in self.bodies}
-        with pytest.raises(CommandError, match=r'10_SJV_SJU_1.*--facility'):
-            self.run_command()
-        assert not Facility.objects.exclude(pollution_map_report='').exists()
-        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+        assert notes['failed'] == 1 and notes['failed_geoids'] == ['15_MD_KER_2'] and notes['remaining'] == 1
 
     def test_malformed_body_on_a_resumed_crawl_is_a_failed_facility(self):
         Facility.objects.filter(pk=1).update(pollution_map_report='a24_cei_facems_geoid')
@@ -336,9 +331,9 @@ class ImportCommandTests(TestCase):
         self.run_command()
         assert '15_SJV_SJU_2' in self.err.getvalue()
         assert self.facility_requests() == ['15_SJV_SJU_2', '15_MD_KER_2']
-        assert Facility.objects.get(pk=2).pollution_map_report == ''
+        assert Facility.objects.get(pk=2).pollution_map_report == 'failed:a24_cei_facems_geoid'
         assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
-        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == ['15_SJV_SJU_2']
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed_geoids'] == ['15_SJV_SJU_2']
 
     def test_stop_signal_handlers_are_installed_for_the_run_and_restored(self):
         before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
@@ -359,15 +354,10 @@ class ImportCommandTests(TestCase):
         assert {number: signal.getsignal(number) for number in before} == before
 
     def test_stops_after_consecutive_failures(self):
-        plant = Facility.objects.get(pk=1)
-        for facid in range(100, 112):
-            Facility.objects.create(
-                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
-                metadata_year=2024, point=plant.point,
-            )
-            self.statuses[f'10_SJV_SJU_{facid}'] = 500
+        for facility in self.add_copies(MAX_CONSECUTIVE_NO_DATA):
+            self.statuses[pollution_map.geoid(facility)] = 500
         before = stats.generation()
-        with pytest.raises(CommandError, match='10 failures in a row'):
+        with pytest.raises(CommandError, match='25 facilities in a row gave no data'):
             self.run_command()
         assert stats.generation() == before + 1
         assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
@@ -480,20 +470,9 @@ class ImportCommandTests(TestCase):
             assert notes['complete'] is False
             assert stats.default_criteria(2024) == 'nox', options
 
-    def test_a_run_that_leaves_facilities_unfetched_never_publishes(self):
-        self.statuses['15_SJV_SJU_2'] = 500
-        notes = self.run_to_the_end()
-        assert notes['complete'] is False and notes['remaining'] == 1
-        assert stats.default_criteria(2024) == 'nox'
-
     def test_a_stopped_run_never_publishes(self):
-        plant = Facility.objects.get(pk=1)
-        for facid in range(100, 112):
-            Facility.objects.create(
-                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
-                metadata_year=2024, point=plant.point,
-            )
-            self.statuses[f'10_SJV_SJU_{facid}'] = 500
+        for facility in self.add_copies(MAX_CONSECUTIVE_NO_DATA):
+            self.statuses[pollution_map.geoid(facility)] = 500
         with pytest.raises(CommandError):
             self.run_command()
         cache.clear()
@@ -531,15 +510,15 @@ class ImportCommandTests(TestCase):
             with patch.object(type(EmissionsRecord.objects), 'bulk_update', side_effect=flaky):
                 self.run_command()
             notes = SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
-            assert notes['failures'] == 1 and notes['fetched'] == 2, error
-            assert Facility.objects.exclude(pollution_map_report='').count() == 2
+            assert notes['failed'] == 1 and notes['fetched'] == 2, error
+            assert Facility.objects.get(pk=1).pollution_map_report == 'failed:a24_cei_facems_geoid', error
 
     def test_the_first_facilities_failing_to_parse_do_not_condemn_the_report(self):
         self.bodies['10_SJV_SJU_1'] = BROKEN
         self.bodies['15_SJV_SJU_2'] = BROKEN
         self.run_command()
         notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
-        assert notes['failures'] == 2 and len(notes['failed']) == 2 and notes['fetched'] == 1
+        assert notes['failed'] == 2 and len(notes['failed_geoids']) == 2 and notes['fetched'] == 1
         assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
 
     def test_an_empty_response_keeps_values_the_facility_already_has(self):
@@ -549,25 +528,16 @@ class ImportCommandTests(TestCase):
         self.run_command(refresh=True)
         assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == Decimal('0.9')
         assert EmissionsRecord.objects.get(facility_id=1, year=2024).carb_cancer_score is not None
+        assert Facility.objects.get(pk=1).pollution_map_report == 'empty:a24_cei_facems_geoid'
         notes = SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
-        assert notes['kept'] == 1 and notes['not_found'] == 2
+        assert notes['kept'] == 1 and notes['empty'] == 2
 
-    def test_an_empty_response_for_a_facility_with_nothing_marks_it_fetched(self):
+    def test_an_empty_response_is_marked_empty_and_done(self):
         self.run_command()
-        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
-        assert notes['kept'] == 0 and Facility.objects.get(pk=2).pollution_map_report == 'a24_cei_facems_geoid'
-
-    def test_stops_after_consecutive_empty_responses(self):
-        plant = Facility.objects.get(pk=1)
-        for facid in range(100, 130):
-            Facility.objects.create(
-                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
-                metadata_year=2024, point=plant.point,
-            )
-        self.later_bodies['15_MD_KER_2'] = EMPTY
-        with pytest.raises(CommandError, match='25 empty responses in a row'):
-            self.run_command()
-        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+        assert Facility.objects.get(pk=2).pollution_map_report == 'empty:a24_cei_facems_geoid'
+        self.requests.clear()
+        self.run_command()
+        assert self.facility_requests() == []
 
     def add_copies(self, count):
         plant = Facility.objects.get(pk=1)
@@ -578,177 +548,117 @@ class ImportCommandTests(TestCase):
             ) for facid in range(100, 100 + count)
         ]
 
-    def test_a_stopped_empty_streak_leaves_its_facilities_unmarked(self):
+    def test_stops_after_consecutive_facilities_with_no_data(self):
+        # Empties and new failures, alternating, after facility 3's rows.
         copies = self.add_copies(30)
-        self.later_bodies['15_MD_KER_2'] = EMPTY
-        with pytest.raises(CommandError, match='25 empty responses in a row'):
-            self.run_command()
-        marked = Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='')
-        assert not marked.exists()
-        # Facility 2's empty answer was followed by a real one (3), so it is marked.
-        assert Facility.objects.get(pk=2).pollution_map_report != ''
-        self.requests.clear()
-        self.bodies['10_SJV_SJU_1'] = EMPTY
-        with pytest.raises(CommandError):
-            self.run_command()
-        assert self.facility_requests()[0] == '10_SJV_SJU_100'
-
-    def test_a_streak_of_absent_facilities_passes_when_the_canary_still_answers(self):
-        copies = self.add_copies(30)
-        out = self.run_command()
-        marked = Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='')
-        assert marked.count() == 30
-        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
-        assert notes['remaining'] == 0 and notes['complete'] is True
-        # Facility 3, the last to answer with rows, was asked again as the canary, once.
-        assert self.facility_requests().count('15_MD_KER_2') == 2
-
-    def test_an_empty_canary_stops_the_run_with_the_streak_unmarked(self):
-        copies = self.add_copies(30)
-        self.later_bodies['15_MD_KER_2'] = EMPTY
-        with pytest.raises(CommandError, match='25 empty responses in a row'):
-            self.run_command()
-        assert not Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').exists()
-
-    def test_a_failing_canary_stops_the_run(self):
-        copies = self.add_copies(30)
-        self.later_bodies['15_MD_KER_2'] = BROKEN
-        with pytest.raises(CommandError, match='25 empty responses in a row'):
-            self.run_command()
-        assert not Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').exists()
-
-    def test_no_canary_available_stops_the_run(self):
-        # Nothing holds the report with PM2.5 yet: every facility answers empty.
-        for geoid in ('10_SJV_SJU_1', '15_MD_KER_2'):
-            self.bodies[geoid] = EMPTY
-        Facility.objects.update(pollution_map_report='')
-        EmissionsRecord.objects.update(pm25=None)
-        copies = self.add_copies(30)
-        with pytest.raises(CommandError, match='25 empty responses in a row'):
-            self.run_command()
-        assert not Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').exists()
-
-    def test_a_kept_facility_is_never_the_canary(self):
-        # Facility 1 holds the report and PM2.5 from an older answer, but CARB answers empty for it now.
-        report = 'a24_cei_facems_geoid'
-        Facility.objects.filter(pk=1).update(pollution_map_report=report)
-        self.bodies['10_SJV_SJU_1'] = EMPTY
-        copies = self.add_copies(30)
-        self.run_command()
-        assert '10_SJV_SJU_1' not in self.facility_requests()
-        assert self.facility_requests().count('15_MD_KER_2') == 2
-        assert Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').count() == 30
-        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['canary'] == '15_MD_KER_2'
-
-    def test_the_canary_can_come_from_a_previous_run(self):
-        report = 'a24_cei_facems_geoid'
-        Facility.objects.filter(pk__in=[1, 2, 3]).update(pollution_map_report=report)
-        SourceImport.objects.create(source=pollution_map.SOURCE, version=report, notes={'canary': '15_MD_KER_2'})
-        copies = self.add_copies(30)
-        self.run_command()
-        assert self.facility_requests().count('15_MD_KER_2') == 1
-        assert Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').count() == 30
-        # Nothing answered with rows this run, so it stamps no canary of its own.
-        assert 'canary' not in SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
-
-    def test_a_canary_from_another_release_is_not_used(self):
-        Facility.objects.filter(pk__in=[1, 2, 3]).update(pollution_map_report='a24_cei_facems_geoid')
-        SourceImport.objects.create(source=pollution_map.SOURCE, version='a23_cei_facems_geoid', notes={'canary': '15_MD_KER_2'})
-        self.add_copies(30)
-        with pytest.raises(CommandError, match='25 empty responses in a row'):
-            self.run_command()
-
-    def previously_failed_copies(self, count, fresh):
-        """`count` copies a stamped earlier run failed on (404 or an unreadable body), then `fresh` unfetched ones."""
-        report = 'a24_cei_facems_geoid'
-        Facility.objects.filter(pk__in=[1, 2, 3]).update(pollution_map_report=report)
-        copies = self.add_copies(count + fresh)
-        known, unfetched = copies[:count], copies[count:]
-        for index, facility in enumerate(known):
-            geoid = pollution_map.geoid(facility)
+        for index, facility in enumerate(copies):
             if index % 2:
-                self.bodies[geoid] = BROKEN
+                self.statuses[pollution_map.geoid(facility)] = 404
+        with pytest.raises(CommandError, match='25 facilities in a row gave no data'):
+            self.run_command()
+        report = 'a24_cei_facems_geoid'
+        # The 25 that tripped the stop keep their marks (no buffering); the rest are untouched.
+        assert [facility.pollution_map_report for facility in Facility.objects.filter(pk__in=[c.pk for c in copies[:4]]).order_by('pk')] == [
+            f'empty:{report}', f'failed:{report}', f'empty:{report}', f'failed:{report}',
+        ]
+        assert not Facility.objects.filter(pk__in=[c.pk for c in copies[:25]], pollution_map_report='').exists()
+        assert not Facility.objects.filter(pk__in=[c.pk for c in copies[25:]]).exclude(pollution_map_report='').exists()
+        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+        # The rerun starts with the unfetched facilities.
+        self.requests.clear()
+        self.statuses.clear()
+        self.run_command()
+        assert self.facility_requests()[:5] == [pollution_map.geoid(facility) for facility in copies[25:]]
+
+    def test_rows_reset_the_no_data_count(self):
+        copies = self.add_copies(40)
+        middle = copies[20]
+        self.bodies[pollution_map.geoid(middle)] = make_body([make_row(10, 'SJV', 'SJU', middle.facid, 2024, 1.0, .9)])
+        self.run_command()
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['empty'] == 40
+
+    def test_a_failed_facility_is_retried_last_on_the_next_run(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.filter(pk=1).update(pollution_map_report=f'failed:{report}')
+        self.run_command()
+        assert self.facility_requests() == ['15_SJV_SJU_2', '15_MD_KER_2', '10_SJV_SJU_1']
+        assert Facility.objects.get(pk=1).pollution_map_report == report
+
+    def previously_failed_copies(self, count, fresh_body):
+        """`count` copies marked failed (404 or an unreadable body again), then 4 unfetched ones answering `fresh_body`."""
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.filter(pk__in=[1, 2, 3]).update(pollution_map_report=report)
+        copies = self.add_copies(count + 4)
+        known, unfetched = copies[:count], copies[count:]
+        Facility.objects.filter(pk__in=[facility.pk for facility in known]).update(pollution_map_report=f'failed:{report}')
+        for index, facility in enumerate(known):
+            if index % 2:
+                self.bodies[pollution_map.geoid(facility)] = BROKEN
             else:
-                self.statuses[geoid] = 404
+                self.statuses[pollution_map.geoid(facility)] = 404
         for facility in unfetched:
-            self.bodies[pollution_map.geoid(facility)] = make_body([make_row(10, 'SJV', 'SJU', facility.facid, 2024, 1.0, .9)])
-        SourceImport.objects.create(
-            source=pollution_map.SOURCE, version=report, notes={'failed': [pollution_map.geoid(facility) for facility in known]},
-        )
+            self.bodies[pollution_map.geoid(facility)] = fresh_body(facility)
         return known, unfetched
 
-    def test_a_rerun_fetches_unfetched_facilities_before_the_ones_that_failed_last_time(self):
-        known, unfetched = self.previously_failed_copies(26, 4)
+    def test_facilities_that_failed_before_failing_again_do_not_stop_the_run(self):
+        known, unfetched = self.previously_failed_copies(
+            30, lambda facility: make_body([make_row(10, 'SJV', 'SJU', facility.facid, 2024, 1.0, .9)]),
+        )
         self.run_command()
-        order = self.facility_requests()
-        assert order[:4] == [pollution_map.geoid(facility) for facility in unfetched]
-        assert not Facility.objects.filter(pk__in=[facility.pk for facility in unfetched], pollution_map_report='').exists()
-        notes = SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
-        assert len(notes['failed']) == 26 and notes['complete'] is False and notes['canary']
+        assert self.facility_requests() == [pollution_map.geoid(facility) for facility in unfetched + known]
+        assert not Facility.objects.filter(pk__in=[facility.pk for facility in unfetched]).exclude(
+            pollution_map_report='a24_cei_facems_geoid').exists()
+        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
+        assert notes['failed'] == 30 and notes['complete'] is False
 
-    def test_new_failures_still_stop_a_run_when_the_last_stamp_listed_others(self):
-        report = 'a24_cei_facems_geoid'
-        SourceImport.objects.create(source=pollution_map.SOURCE, version=report, notes={'failed': ['99_X_Y_1']})
-        for facility in self.add_copies(MAX_CONSECUTIVE_HARD_FAILURES):
+    def test_facilities_that_failed_before_do_not_add_to_a_run_of_empties(self):
+        # 4 new empties then 30 known failures: 34 without data, but only the 4 count.
+        self.previously_failed_copies(30, lambda facility: EMPTY)
+        self.run_command()
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 30
+
+    def test_new_failures_count_even_when_others_failed_before(self):
+        Facility.objects.filter(pk=2).update(pollution_map_report='failed:a24_cei_facems_geoid')
+        for facility in self.add_copies(MAX_CONSECUTIVE_NO_DATA):
             self.statuses[pollution_map.geoid(facility)] = 404
-        with pytest.raises(CommandError, match='could not be read'):
+        with pytest.raises(CommandError, match='gave no data'):
             self.run_command()
 
-    def test_a_broken_empty_streak_marks_its_facilities(self):
-        copies = self.add_copies(5)
-        last = copies[-1]
-        geoid = f'10_SJV_SJU_{last.facid}'
-        self.bodies[geoid] = make_body([make_row(10, 'SJV', 'SJU', last.facid, 2024, 1.0, .9)])
-        self.run_command()
-        assert not Facility.objects.filter(pollution_map_report='').exists()
-
-    def test_empty_responses_at_the_end_of_a_finished_run_are_marked(self):
-        self.bodies['15_MD_KER_2'] = EMPTY
-        self.run_command()
-        assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
-
-    def test_one_permanently_failing_facility_does_not_block_a_complete_run(self):
-        self.statuses['15_SJV_SJU_2'] = 404
-        notes = self.run_to_the_end()
-        assert notes['failed'] == ['15_SJV_SJU_2'] and notes['remaining'] == 1
-        assert notes['complete'] is True
-        assert '15_SJV_SJU_2' in self.err.getvalue()
-        assert Facility.objects.get(pk=2).pollution_map_report == ''
-        assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
-
-    def test_an_unparseable_body_is_listed_and_does_not_block_a_complete_run(self):
-        self.bodies['15_SJV_SJU_2'] = BROKEN
-        notes = self.run_to_the_end()
-        assert notes['failed'] == ['15_SJV_SJU_2'] and notes['complete'] is True
+    def test_a_few_failed_facilities_do_not_block_a_complete_run(self):
+        for status, body in ((404, None), (500, None), (200, BROKEN)):
+            SourceImport.objects.all().delete()
+            Facility.objects.update(pollution_map_report='')
+            self.statuses = {'15_SJV_SJU_2': status}
+            self.bodies['15_SJV_SJU_2'] = body or EMPTY
+            notes = self.run_to_the_end()
+            assert notes['failed_geoids'] == ['15_SJV_SJU_2'] and notes['remaining'] == 1, status
+            assert notes['complete'] is True, status
+            assert Facility.objects.get(pk=2).pollution_map_report == 'failed:a24_cei_facems_geoid'
 
     def test_more_than_the_allowed_failed_facilities_is_not_complete(self):
         for facility in self.add_copies(MAX_FAILED + 1):
             self.statuses[pollution_map.geoid(facility)] = 404
         notes = self.run_to_the_end()
-        assert len(notes['failed']) == MAX_FAILED + 1 and notes['complete'] is False
+        assert notes['failed'] == MAX_FAILED + 1 and notes['complete'] is False
 
     def test_the_allowed_number_of_failed_facilities_is_complete(self):
         for facility in self.add_copies(MAX_FAILED):
             self.statuses[pollution_map.geoid(facility)] = 404
         notes = self.run_to_the_end()
-        assert len(notes['failed']) == MAX_FAILED and notes['complete'] is True
+        assert notes['failed'] == MAX_FAILED and notes['complete'] is True
+        assert stats.default_criteria(2024) == 'pm25'
 
-    def test_a_transient_failure_still_blocks_complete(self):
-        self.statuses['15_SJV_SJU_2'] = 500
-        notes = self.run_to_the_end()
-        assert notes['failed'] == [] and notes['complete'] is False
-
-    def test_alternating_transient_and_permanent_failures_stop_the_run(self):
-        copies = self.add_copies(30)
-        for index, facility in enumerate(copies):
-            self.statuses[pollution_map.geoid(facility)] = 503 if index % 2 else 404
-        with pytest.raises(CommandError, match='25 failures in a row with no success'):
-            self.run_command()
-        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
-
-    def test_consecutive_hard_failures_stop_the_run(self):
-        for facility in self.add_copies(MAX_CONSECUTIVE_HARD_FAILURES):
+    def test_failed_marks_left_by_earlier_runs_count_against_complete(self):
+        report = 'a24_cei_facems_geoid'
+        copies = self.add_copies(MAX_FAILED + 1)
+        Facility.objects.filter(pk__in=[facility.pk for facility in copies]).update(pollution_map_report=f'failed:{report}')
+        for facility in copies:
             self.statuses[pollution_map.geoid(facility)] = 404
-        with pytest.raises(CommandError, match='could not be read'):
-            self.run_command()
-        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+        assert self.run_to_the_end()['complete'] is False
+
+    def test_failed_and_empty_marks_of_a_newer_release_do_not_refuse_an_older_one(self):
+        Facility.objects.filter(pk=1).update(pollution_map_report='failed:a25_cei_facems_geoid')
+        Facility.objects.filter(pk=2).update(pollution_map_report='empty:a25_cei_facems_geoid')
+        self.run_command()
+        assert Facility.objects.get(pk=1).pollution_map_report == 'a24_cei_facems_geoid'
+        assert pollution_map.newest_stored_report() == 'a24_cei_facems_geoid'
