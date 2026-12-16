@@ -132,6 +132,12 @@ def _pollution_map_fix(report):
     return 'python manage.py import_pollution_map' if unfetched else 'python manage.py import_pollution_map --refresh'
 
 
+def _failed_geoids(notes):
+    """The geoids a stamp lists as failed; stamps from earlier builds stored a count there, which is no list."""
+    failed = (notes or {}).get('failed')
+    return failed if isinstance(failed, list) else []
+
+
 def pollution_map():
     """import_pollution_map has fetched every facility for the newest release (it resumes where it stopped)."""
     command = 'import_pollution_map'
@@ -145,9 +151,9 @@ def pollution_map():
         return Step(command, MISSING, found, fix)
     if done < total:
         notes = [f'{total - done:,} facilities left; re-run to resume']
-        failed = (stamp.notes or {}).get('failed') if stamp else None
+        failed = _failed_geoids(stamp.notes if stamp else None)
         if failed:
-            notes.append(f'failed on the last run: {", ".join(failed)}')
+            notes.append(f'failed on the last run: {", ".join(map(str, failed))}')
         return Step(command, PARTIAL, found, fix, notes=notes)
     # Every facility holds the report, but only a full run (not --limit chunks or --facility) makes PM2.5 the default.
     if not SourceImport.objects.filter(source=pollution_map_importer.SOURCE, version=report, notes__complete=True).exists():

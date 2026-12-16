@@ -52,6 +52,13 @@ class AuditTests(TestCase):
         SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': False})
         assert self.steps()['import_pollution_map'].status == audit.OK
 
+    def test_pollution_map_partial_with_an_old_stamp_that_counted_its_failures(self):
+        report = 'a24_cei_facems_geoid'
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'failed': 3})
+        Facility.objects.filter(pk=1).update(pollution_map_report=report)
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.PARTIAL and not any('failed on the last run' in note for note in step.notes)
+
     def test_pollution_map_missing_without_any_fetch(self):
         step = self.steps()['import_pollution_map']
         assert step.status == audit.MISSING and '0/3 facilities fetched for no release' in step.found
