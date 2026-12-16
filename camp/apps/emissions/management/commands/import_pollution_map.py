@@ -5,7 +5,8 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, transaction
-from django.db.models import Case, IntegerField, Max, Min, Q, Value, When
+from django.db.models import Case, FloatField, IntegerField, Max, Min, Q, Value, When
+from django.db.models.functions import Random
 
 from camp.apps.emissions import stats
 from camp.apps.emissions.importers import pollution_map
@@ -85,7 +86,11 @@ class Command(BaseCommand):
         queryset = queryset.annotate(prior_failed=Case(
             When(pollution_map_report=pollution_map.failed_mark(report), then=Value(1)),
             default=Value(0), output_field=IntegerField(),
-        )).order_by('prior_failed', 'pk')
+        )).annotate(retry_order=Case(
+            # The retry queue is shuffled, so a block of permanent failures can't starve the same facilities every run.
+            When(pollution_map_report=pollution_map.failed_mark(report), then=Random()),
+            default=Value(0.0), output_field=FloatField(),
+        )).order_by('prior_failed', 'retry_order', 'pk')
         if options['limit'] is not None:
             queryset = queryset[:options['limit']]
         return queryset
@@ -172,8 +177,10 @@ class Command(BaseCommand):
         # Facilities marked `empty:report` during the current no-data streak (a stop turns them into failures).
         streak_empties = []
         last_start = None
+        untried = 0
         try:
-            for facility in queryset:
+            facilities = list(queryset)
+            for position, facility in enumerate(facilities):
                 geoid = pollution_map.geoid(facility)
                 if geoid is None:
                     counts['no_basin'] += 1
@@ -195,13 +202,12 @@ class Command(BaseCommand):
                     if previous not in pollution_map.done_marks(report):
                         self.mark(facility, pollution_map.failed_mark(report))
                     # A facility that already failed for this report is expected to fail again: it says
-                    # nothing about whether CARB is working, but a run of only those stops too.
+                    # nothing about whether CARB is working, but a run of only those ends the retry queue.
                     if facility.prior_failed:
                         prior_failures += 1
                         if prior_failures >= MAX_CONSECUTIVE_NO_DATA:
-                            raise CommandError(
-                                f'{prior_failures} facilities in a row failed again (last: {geoid}); CARB may be failing. Re-run to resume'
-                            )
+                            untried = sum(1 for rest in facilities[position + 1:] if rest.prior_failed)
+                            break
                     else:
                         prior_failures = 0
                         no_data += 1
@@ -235,6 +241,11 @@ class Command(BaseCommand):
                 stats.clear_caches()
             raise
 
+        if untried:
+            self.stderr.write(
+                f'{MAX_CONSECUTIVE_NO_DATA} facilities that failed before failed again in a row; '
+                f'stopped retrying them with {untried:,} untried. Re-run to try others.'
+            )
         fetchable = pollution_map.fetchable(Facility.objects)
         remaining = fetchable.exclude(pollution_map_report__in=pollution_map.done_marks(report)).count()
         failed_total = fetchable.filter(pollution_map_report=pollution_map.failed_mark(report)).count()

@@ -607,7 +607,9 @@ class ImportCommandTests(TestCase):
             20, lambda facility: make_body([make_row(10, 'SJV', 'SJU', facility.facid, 2024, 1.0, .9)]),
         )
         self.run_command()
-        assert self.facility_requests() == [pollution_map.geoid(facility) for facility in unfetched + known]
+        requests = self.facility_requests()
+        assert requests[:len(unfetched)] == [pollution_map.geoid(facility) for facility in unfetched]
+        assert sorted(requests[len(unfetched):]) == sorted(pollution_map.geoid(facility) for facility in known)
         assert not Facility.objects.filter(pk__in=[facility.pk for facility in unfetched]).exclude(
             pollution_map_report='a24_cei_facems_geoid').exists()
         notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
@@ -713,16 +715,20 @@ class ImportCommandTests(TestCase):
         notes = SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
         assert notes['failed'] == 2 and sorted(notes['failed_geoids']) == ['10_SJV_SJU_1', '15_SJV_SJU_2']
 
-    def test_prior_failures_failing_again_stop_the_run_at_the_limit(self):
+    def test_prior_failures_failing_again_end_the_retry_queue_without_an_error(self):
         report = 'a24_cei_facems_geoid'
         Facility.objects.filter(pk__in=[1, 2, 3]).update(pollution_map_report=report)
         copies = self.add_copies(30)
         Facility.objects.filter(pk__in=[c.pk for c in copies]).update(pollution_map_report=f'failed:{report}')
         for facility in copies:
             self.statuses[pollution_map.geoid(facility)] = 404
-        with pytest.raises(CommandError, match='25 facilities in a row failed again'):
-            self.run_command()
+        self.run_command()
         assert len(self.facility_requests()) == MAX_CONSECUTIVE_NO_DATA
+        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
+        assert notes['failed'] == MAX_CONSECUTIVE_NO_DATA and notes['complete'] is False
+        assert '5 untried' in self.err.getvalue()
+        # All 30 keep their failed mark.
+        assert Facility.objects.filter(pollution_map_report=f'failed:{report}').count() == 30
 
     def test_prior_failed_facilities_answering_empty_are_marked_empty_and_do_not_stop_the_run(self):
         report = 'a24_cei_facems_geoid'
