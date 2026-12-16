@@ -206,7 +206,8 @@ class Command(BaseCommand):
                         prior_failures = 0
                         no_data += 1
                 else:
-                    prior_failures = 0
+                    if not (facility.prior_failed and not rows):
+                        prior_failures = 0
                     counts['fetched'] += 1
                     counts['kept'] += kept
                     counts['records_set'] += set_count
@@ -217,8 +218,10 @@ class Command(BaseCommand):
                         streak_empties = []
                     else:
                         counts['empty'] += 1
-                        no_data += 1
-                        streak_empties.append(facility)
+                        # Empty twice (failed before, empty now) is confirmed: it counts toward nothing.
+                        if not facility.prior_failed:
+                            no_data += 1
+                            streak_empties.append(facility)
                 if no_data >= MAX_CONSECUTIVE_NO_DATA:
                     # The empties of this streak may be CARB failing in disguise: retry them next run.
                     for empty_facility in streak_empties:

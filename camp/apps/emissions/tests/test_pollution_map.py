@@ -724,6 +724,15 @@ class ImportCommandTests(TestCase):
             self.run_command()
         assert len(self.facility_requests()) == MAX_CONSECUTIVE_NO_DATA
 
+    def test_prior_failed_facilities_answering_empty_are_marked_empty_and_do_not_stop_the_run(self):
+        report = 'a24_cei_facems_geoid'
+        copies = self.add_copies(30)
+        Facility.objects.filter(pk__in=[c.pk for c in copies]).update(pollution_map_report=f'failed:{report}')
+        self.run_command()
+        assert Facility.objects.filter(pk__in=[c.pk for c in copies], pollution_map_report=f'empty:{report}').count() == 30
+        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
+        assert notes['empty'] >= 30 and notes['failed'] == 0
+
     def test_error_lines_name_the_facility_once(self):
         self.statuses['15_SJV_SJU_2'] = 404
         self.run_command()
