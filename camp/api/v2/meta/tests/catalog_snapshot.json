@@ -1523,6 +1523,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
