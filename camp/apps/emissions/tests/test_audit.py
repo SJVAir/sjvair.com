@@ -98,6 +98,35 @@ class AuditTests(TestCase):
             step = self.steps()['import_pollution_map']
             assert step.status == audit.OK and not step.notes, failed
 
+    def test_pollution_map_reports_on_the_newest_release_marked_even_without_its_stamp(self):
+        old, new = 'a24_cei_facems_geoid', 'a25_cei_facems_geoid'
+        Facility.objects.update(pollution_map_report=old)
+        SourceImport.objects.create(source='pollution-map', version=old, notes={'report': old, 'complete': True})
+        Facility.objects.filter(pk=1).update(pollution_map_report=new)
+        Facility.objects.filter(pk=2).update(pollution_map_report=f'failed:{new}')
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.PARTIAL and 'for a25_cei_facems_geoid (1 with rows' in step.found
+
+    def test_pollution_map_all_failed_is_missing_but_names_the_failures(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.filter(pk=1).update(pollution_map_report=f'failed:{report}')
+        geoid = pollution_map.geoid(Facility.objects.get(pk=1))
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.MISSING and any(geoid in note for note in step.notes)
+
+    def test_pollution_map_lists_at_most_ten_failed_facilities(self):
+        report = 'a24_cei_facems_geoid'
+        plant = Facility.objects.get(pk=1)
+        for facid in range(100, 115):
+            Facility.objects.create(
+                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
+                metadata_year=2024, point=plant.point, pollution_map_report=f'failed:{report}',
+            )
+        Facility.objects.filter(pk=1).update(pollution_map_report=report)
+        step = self.steps()['import_pollution_map']
+        note = next(note for note in step.notes if note.startswith('failed'))
+        assert note.startswith('failed (15): ') and note.endswith('…and 5 more') and note.count('10_SJV_SJU_') == 10
+
     def test_pollution_map_missing_without_any_fetch(self):
         step = self.steps()['import_pollution_map']
         assert step.status == audit.MISSING and '0/3 facilities fetched for no release' in step.found

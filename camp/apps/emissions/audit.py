@@ -22,6 +22,9 @@ from camp.apps.emissions.models import (
 from camp.apps.regions.models import Region
 from camp.utils.importaudit import MISSING, NEEDED, OK, PARTIAL, STALE, Step
 
+# How many failed facilities the pollution map step names.
+FAILED_LISTED = 10
+
 # The years each yearly import should cover (the deploy notes' runs).
 CEIDARS_YEARS = range(2018, 2025)
 CEPAM_YEARS = range(2018, 2025)
@@ -125,10 +128,12 @@ def points_to_clear():
 
 
 def _pollution_map_report():
-    """The release the newest import_pollution_map run fetched, else the newest one stored on a facility, else None."""
+    """The newest release named on a facility mark (so a stopped run on a newer one counts), else the newest stamp's, else None."""
     stamp = _stamp(pollution_map_importer.SOURCE)
-    report = ((stamp.notes or {}).get('report') or stamp.version) if stamp else None
-    return stamp, report or pollution_map_importer.newest_stored_report()
+    report = pollution_map_importer.newest_stored_report()
+    if report is None and stamp:
+        report = (stamp.notes or {}).get('report') or stamp.version
+    return stamp, report or None
 
 
 def _pollution_map_fix(report):
@@ -160,15 +165,17 @@ def pollution_map():
         f'{rows + empty:,}/{total:,} facilities fetched for {report} ({rows:,} with rows, {empty:,} empty), '
         f'{failed:,} failed; {_stamped(stamp)}'
     )
-    if not rows + empty:
-        return Step(command, MISSING, found, fix)
     notes = []
     if failed:
         geoids = sorted(
             pollution_map_importer.geoid(facility)
             for facility in fetchable.filter(pollution_map_report=pollution_map_importer.failed_mark(report)).select_related('air_district')
         )
-        notes.append(f'failed: {", ".join(geoids)}')
+        shown = ', '.join(geoids[:FAILED_LISTED])
+        more = f', …and {len(geoids) - FAILED_LISTED:,} more' if len(geoids) > FAILED_LISTED else ''
+        notes.append(f'failed ({len(geoids):,}): {shown}{more}')
+    if not rows + empty:
+        return Step(command, MISSING, found, fix, notes=notes)
     complete = SourceImport.objects.filter(
         source=pollution_map_importer.SOURCE, version=report, notes__complete=True,
     ).exists()

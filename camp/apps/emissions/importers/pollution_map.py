@@ -169,15 +169,18 @@ def done_marks(report):
     return [report, empty_mark(report)]
 
 
+def mark_report(mark):
+    """The release a facility mark names (`R`, `empty:R` or `failed:R`), or None when it names none."""
+    report = mark.split(':', 1)[-1]
+    return report if REPORT_NAME_RE.fullmatch(report) else None
+
+
 def newest_stored_report():
-    """The highest release whose rows are stored on a facility (a plain `R` mark), or None."""
+    """The newest release named by any facility mark (rows, empty or failed), or None."""
     from camp.apps.emissions.models import Facility
 
-    reports = (
-        Facility.objects.exclude(pollution_map_report='').exclude(pollution_map_report__contains=':')
-        .values_list('pollution_map_report', flat=True).distinct()
-    )
-    return max(reports, default=None)
+    marks = Facility.objects.exclude(pollution_map_report='').values_list('pollution_map_report', flat=True).distinct()
+    return max(filter(None, map(mark_report, marks)), default=None)
 
 
 def fetchable(queryset):
