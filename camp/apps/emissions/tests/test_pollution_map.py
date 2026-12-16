@@ -631,6 +631,14 @@ class ImportCommandTests(TestCase):
         notes = self.run_to_the_end()
         assert notes['failed'] == [] and notes['complete'] is False
 
+    def test_alternating_transient_and_permanent_failures_stop_the_run(self):
+        copies = self.add_copies(30)
+        for index, facility in enumerate(copies):
+            self.statuses[pollution_map.geoid(facility)] = 503 if index % 2 else 404
+        with pytest.raises(CommandError, match='25 failures in a row with no success'):
+            self.run_command()
+        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+
     def test_consecutive_hard_failures_stop_the_run(self):
         for facility in self.add_copies(MAX_CONSECUTIVE_HARD_FAILURES):
             self.statuses[pollution_map.geoid(facility)] = 404

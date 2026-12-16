@@ -19,6 +19,9 @@ MAX_CONSECUTIVE_HARD_FAILURES = 25
 MAX_FAILED = 10
 # A header-only response means "not at CARB"; a long run of them is more likely CARB misbehaving.
 MAX_CONSECUTIVE_EMPTY = 25
+# Failures of any kind in a row with no successful (non-empty) response between them. The per-kind limits
+# above reset each other, so failures that alternate between kinds would never trip them.
+MAX_CONSECUTIVE_NO_SUCCESS = 25
 # Unparseable facilities tolerated before any facility has worked, before the report itself is called bad.
 MAX_PROBE_FAILURES = 5
 # The signals that stop a run: a dyno restart (SIGTERM) or a dropped `heroku run` connection (SIGHUP).
@@ -162,7 +165,7 @@ class Command(BaseCommand):
             'fetched': 0, 'not_found': 0, 'failures': 0, 'no_basin': 0, 'records_set': 0,
             'unmatched_years': 0, 'pm_mismatch': 0, 'kept': 0,
         }
-        streak = hard_streak = empty_streak = probe_failures = 0
+        streak = hard_streak = empty_streak = no_success = probe_failures = 0
         # Facilities this run could not fetch or read for good (4xx, unparseable body); retried by later runs.
         failed = []
         # Facilities CARB answered with a header only, marked fetched once a real response ends the streak:
@@ -182,6 +185,7 @@ class Command(BaseCommand):
                     set_count, unmatched, mismatches, kept = self.apply(facility, rows, report, first_year, mark=bool(rows))
                 except pollution_map.ReportError as error:
                     counts['failures'] += 1
+                    no_success += 1
                     streak = 0
                     hard_streak += 1
                     failed.append(facility)
@@ -193,6 +197,7 @@ class Command(BaseCommand):
                             raise self.bad_report(report, first_failed, probe_failures)
                 except pollution_map.FetchError as error:
                     counts['failures'] += 1
+                    no_success += 1
                     self.stderr.write(str(error))
                     if error.permanent:
                         streak = 0
@@ -203,6 +208,7 @@ class Command(BaseCommand):
                         hard_streak = 0
                 except APPLY_ERRORS as error:
                     counts['failures'] += 1
+                    no_success += 1
                     streak += 1
                     hard_streak = 0
                     self.stderr.write(f'{geoid}: {error!r}')
@@ -214,7 +220,7 @@ class Command(BaseCommand):
                         empty_streak += 1
                         pending.append(facility.pk)
                     else:
-                        empty_streak = 0
+                        empty_streak = no_success = 0
                         self.mark_pending(pending, report)
                     counts['kept'] += kept
                     counts['records_set'] += set_count
@@ -227,6 +233,8 @@ class Command(BaseCommand):
                         f'{hard_streak} facilities in a row could not be read (last: {geoid}); '
                         f'CARB may have changed the report. Re-run to resume'
                     )
+                if no_success >= MAX_CONSECUTIVE_NO_SUCCESS:
+                    raise CommandError(f'{no_success} failures in a row with no success between them; re-run to resume')
                 if empty_streak >= MAX_CONSECUTIVE_EMPTY:
                     raise CommandError(f'{empty_streak} empty responses in a row; CARB may be failing quietly. Re-run to resume')
             self.mark_pending(pending, report)
