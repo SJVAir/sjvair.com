@@ -36,6 +36,22 @@ class AuditTests(TestCase):
         step = self.steps()['import_pollution_map']
         assert step.status == audit.PARTIAL and any('2 facilities left' in note for note in step.notes)
 
+    def test_pollution_map_needs_a_full_run_even_when_every_facility_holds_the_report(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.update(pollution_map_report=report)
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': False})
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.PARTIAL and step.fix == 'python manage.py import_pollution_map'
+        assert any('full run' in note for note in step.notes)
+
+    def test_pollution_map_ok_after_a_full_run(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.update(pollution_map_report=report)
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True})
+        # A later partial run doesn't undo it.
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': False})
+        assert self.steps()['import_pollution_map'].status == audit.OK
+
     def test_pollution_map_missing_without_any_fetch(self):
         step = self.steps()['import_pollution_map']
         assert step.status == audit.MISSING and '0/3 facilities fetched for no release' in step.found

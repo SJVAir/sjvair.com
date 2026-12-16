@@ -144,7 +144,14 @@ def pollution_map():
     if not done:
         return Step(command, MISSING, found, fix)
     if done < total:
-        return Step(command, PARTIAL, found, fix, notes=[f'{total - done:,} facilities left; re-run to resume'])
+        notes = [f'{total - done:,} facilities left; re-run to resume']
+        failed = (stamp.notes or {}).get('failed') if stamp else None
+        if failed:
+            notes.append(f'failed on the last run: {", ".join(failed)}')
+        return Step(command, PARTIAL, found, fix, notes=notes)
+    # Every facility holds the report, but only a full run (not --limit chunks or --facility) makes PM2.5 the default.
+    if not SourceImport.objects.filter(source=pollution_map_importer.SOURCE, version=report, notes__complete=True).exists():
+        return Step(command, PARTIAL, found, fix, notes=['no full run has finished for this release; run the bare command (no --limit or --facility)'])
     return Step(command, OK, found)
 
 
