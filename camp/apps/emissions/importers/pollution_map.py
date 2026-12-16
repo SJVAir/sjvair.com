@@ -56,7 +56,11 @@ class ReportError(Exception):
 
 
 class FetchError(Exception):
-    """CARB wouldn't answer: retries ran out, or a non-retryable status."""
+    """CARB wouldn't answer: retries ran out, or a non-retryable status (`permanent`: asking again won't help)."""
+
+    def __init__(self, message, permanent=False):
+        super().__init__(message)
+        self.permanent = permanent
 
 
 def discover_report(html):
@@ -137,7 +141,7 @@ def _get(url, label):
                 return response
             failure = f'HTTP {response.status_code}'
             if response.status_code != 429 and response.status_code < 500:
-                raise FetchError(f'{label}: {failure}')
+                raise FetchError(f'{label}: {failure}', permanent=True)
             retry_after = _retry_after(response)
         if attempt == len(BACKOFF):
             raise FetchError(f'{label}: gave up after {attempt + 1} tries ({failure})')

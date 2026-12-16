@@ -12,6 +12,7 @@ from django.test import TestCase
 import pytest
 
 from camp.apps.emissions.importers import pollution_map
+from camp.apps.emissions.management.commands.import_pollution_map import MAX_CONSECUTIVE_HARD_FAILURES, MAX_FAILED
 from camp.apps.emissions import stats
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport
 from camp.apps.regions.models import Region
@@ -241,7 +242,7 @@ class ImportCommandTests(TestCase):
         assert EmissionsRecord.objects.get(facility_id=1, year=2023).pm25 == Decimal('0.7')
         notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
         assert (notes['report'], notes['fetched'], notes['not_found'], notes['unmatched_years']) == ('a24_cei_facems_geoid', 3, 1, 1)
-        assert notes['pm_mismatch'] == 0 and notes['failed'] == 0 and notes['remaining'] == 0
+        assert notes['pm_mismatch'] == 0 and notes['failures'] == 0 and notes['remaining'] == 0
         assert set(Facility.objects.values_list('pollution_map_report', flat=True)) == {'a24_cei_facems_geoid'}
 
     def test_output_summary(self):
@@ -280,7 +281,7 @@ class ImportCommandTests(TestCase):
         self.bodies['10_SJV_SJU_1'] = self.body_for('10_SJV_SJU_1')
         self.run_command()
         assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == Decimal('0.9')
-        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 0
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failures'] == 0
 
     def test_non_numeric_value_fails_only_that_facility(self):
         self.specs['10_SJV_SJU_1'][0] = (10, 'SJV', 'SJU', 1, 2024, 1.0, 'abc')
@@ -291,7 +292,7 @@ class ImportCommandTests(TestCase):
         assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == before
         assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
         assert '10_SJV_SJU_1' in self.err.getvalue()
-        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 1
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failures'] == 1
 
     def test_rows_for_another_facility_are_ignored(self):
         self.specs['10_SJV_SJU_1'].append((11, 'SJV', 'SJU', 1, 2024, 5.0, 4.0))
@@ -317,7 +318,7 @@ class ImportCommandTests(TestCase):
         self.run_command()
         assert Facility.objects.get(pk=2).pollution_map_report == ''
         notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
-        assert notes['failed'] == 1 and notes['remaining'] == 1
+        assert notes['failures'] == 1 and notes['failed'] == [] and notes['remaining'] == 1
 
     def test_broken_report_is_a_command_error(self):
         self.bodies = {key: BROKEN for key in self.bodies}
@@ -334,7 +335,7 @@ class ImportCommandTests(TestCase):
         assert self.facility_requests() == ['15_SJV_SJU_2', '15_MD_KER_2']
         assert Facility.objects.get(pk=2).pollution_map_report == ''
         assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
-        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == 1
+        assert SourceImport.objects.get(source=pollution_map.SOURCE).notes['failed'] == ['15_SJV_SJU_2']
 
     def test_stop_signal_handlers_are_installed_for_the_run_and_restored(self):
         before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
@@ -527,7 +528,7 @@ class ImportCommandTests(TestCase):
             with patch.object(type(EmissionsRecord.objects), 'bulk_update', side_effect=flaky):
                 self.run_command()
             notes = SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
-            assert notes['failed'] == 1 and notes['fetched'] == 2, error
+            assert notes['failures'] == 1 and notes['fetched'] == 2, error
             assert Facility.objects.exclude(pollution_map_report='').count() == 2
 
     def test_the_first_facilities_failing_to_parse_do_not_condemn_the_report(self):
@@ -535,7 +536,7 @@ class ImportCommandTests(TestCase):
         self.bodies['15_SJV_SJU_2'] = BROKEN
         self.run_command()
         notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
-        assert notes['failed'] == 2 and notes['fetched'] == 1
+        assert notes['failures'] == 2 and len(notes['failed']) == 2 and notes['fetched'] == 1
         assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
 
     def test_an_empty_response_keeps_values_the_facility_already_has(self):
@@ -598,3 +599,41 @@ class ImportCommandTests(TestCase):
         self.bodies['15_MD_KER_2'] = EMPTY
         self.run_command()
         assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
+
+    def test_one_permanently_failing_facility_does_not_block_a_complete_run(self):
+        self.statuses['15_SJV_SJU_2'] = 404
+        notes = self.run_to_the_end()
+        assert notes['failed'] == ['15_SJV_SJU_2'] and notes['remaining'] == 1
+        assert notes['complete'] is True
+        assert '15_SJV_SJU_2' in self.err.getvalue()
+        assert Facility.objects.get(pk=2).pollution_map_report == ''
+        assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
+
+    def test_an_unparseable_body_is_listed_and_does_not_block_a_complete_run(self):
+        self.bodies['15_SJV_SJU_2'] = BROKEN
+        notes = self.run_to_the_end()
+        assert notes['failed'] == ['15_SJV_SJU_2'] and notes['complete'] is True
+
+    def test_more_than_the_allowed_failed_facilities_is_not_complete(self):
+        for facility in self.add_copies(MAX_FAILED + 1):
+            self.statuses[pollution_map.geoid(facility)] = 404
+        notes = self.run_to_the_end()
+        assert len(notes['failed']) == MAX_FAILED + 1 and notes['complete'] is False
+
+    def test_the_allowed_number_of_failed_facilities_is_complete(self):
+        for facility in self.add_copies(MAX_FAILED):
+            self.statuses[pollution_map.geoid(facility)] = 404
+        notes = self.run_to_the_end()
+        assert len(notes['failed']) == MAX_FAILED and notes['complete'] is True
+
+    def test_a_transient_failure_still_blocks_complete(self):
+        self.statuses['15_SJV_SJU_2'] = 500
+        notes = self.run_to_the_end()
+        assert notes['failed'] == [] and notes['complete'] is False
+
+    def test_consecutive_hard_failures_stop_the_run(self):
+        for facility in self.add_copies(MAX_CONSECUTIVE_HARD_FAILURES):
+            self.statuses[pollution_map.geoid(facility)] = 404
+        with pytest.raises(CommandError, match='could not be read'):
+            self.run_command()
+        assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
