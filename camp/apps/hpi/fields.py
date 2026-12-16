@@ -361,6 +361,7 @@ GROUPS: tuple[dict, ...] = (
 
 TEXTS: dict = {
     'percentile': _('Healthier conditions than {percent} of California census tracts'),
+    'field_percentile': _('Better than {percent} of California census tracts'),
     'quartile': {
         1: _('Least healthy 25% of California tracts'),
         2: _('Second quartile'),

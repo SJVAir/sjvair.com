@@ -83,7 +83,8 @@ Catalog dataset `hpi` with 43 `hpi-*` entry types (ids are permanent). `camp/app
 to change a field's label, texts, units or link. `GET /api/2.0/hpi/3.0/meta/` returns fields, groups, texts,
 attribution and scales keyed by entry type. Each meta field's `column` is the key of its value in a list or detail
 tract record; a field with `percentile: true` has its percentile at `<column>_p`. `GET /api/2.0/hpi/3.0/values/?field=` returns that field for every
-2020 tract, unpaginated. Meta also carries `texts.no_score_label` ("No HPI score") and a top-level `outline`
+2020 tract, unpaginated. Meta `texts.percentile` is the overall score's sentence and `texts.field_percentile` a single field's, both with a
+`{percent}` placeholder. Meta also carries `texts.no_score_label` ("No HPI score") and a top-level `outline`
 scale (one level, the least healthy 25% of tracts, drawn as an outline) for the dashboard's Map. List, detail and values rows carry a `name` (from the Region's `namelsad` plus county;
 falls back to the tract name template).
 

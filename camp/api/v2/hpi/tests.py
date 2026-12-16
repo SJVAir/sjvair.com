@@ -204,6 +204,12 @@ class HPI3MetaTests(TestCase):
         data = self.client.get(reverse('api:v2:hpi:hpi3-meta')).json()['data']
         assert data['texts']['no_score_label'] == 'No HPI score'
 
+    def test_meta_has_field_percentile_text(self):
+        # Single fields use `field_percentile`; the overall score keeps `percentile`.
+        texts = self.client.get(reverse('api:v2:hpi:hpi3-meta')).json()['data']['texts']
+        assert texts['field_percentile'] == 'Better than {percent} of California census tracts'
+        assert texts['percentile'] == 'Healthier conditions than {percent} of California census tracts'
+
     def test_meta_has_outline_scale_outside_scales(self):
         data = self.client.get(reverse('api:v2:hpi:hpi3-meta')).json()['data']
         assert 'outline' not in data['scales']
