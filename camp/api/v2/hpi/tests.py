@@ -168,6 +168,23 @@ class HPI3RegionFilterTests(TestCase):
 
 
 class HPI3MetaTests(TestCase):
+    fixtures = ['hpi']
+
+    def test_meta_column_is_a_key_of_the_tract_record(self):
+        # A client reads a field's value from a list or detail tract record at `column`,
+        # and its percentile at `<column>_p` when `percentile` is true.
+        fields = self.client.get(reverse('api:v2:hpi:hpi3-meta')).json()['data']['fields']
+        response = hpi3_detail(RequestFactory().get('/'), tract='06019000201')
+        record = get_response_data(response)['data']
+        for f in HPI_FIELDS:
+            meta = fields[f.id]
+            assert meta['column'] == f.model_field, f.id
+            assert meta['column'] in record, f.id
+            if meta['percentile']:
+                assert f"{meta['column']}_p" in record, f.id
+            else:
+                assert f"{meta['column']}_p" not in record, f.id
+
     def test_meta_routes_to_meta_not_a_tract(self):
         response = self.client.get(reverse('api:v2:hpi:hpi3-meta'))
         assert response.status_code == 200
