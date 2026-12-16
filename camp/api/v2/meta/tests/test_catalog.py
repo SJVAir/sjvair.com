@@ -128,25 +128,25 @@ class DatasetCatalogTests(TestCase):
     def test_every_entry_type_has_display(self):
         for dataset in self.get()['datasets']:
             for entry in dataset['entry_types']:
-                assert set(entry['display']) == {'precision', 'chart', 'y_min'}, entry['id']
+                assert set(entry['display']) == {'precision', 'chart', 'y_min', 'format'}, entry['id']
 
     def test_display_values(self):
-        assert self.entry('air-quality', 'pm25')['display'] == {'precision': 1, 'chart': 'line', 'y_min': 0}
-        assert self.entry('air-quality', 'particulates')['display'] == {'precision': 0, 'chart': 'line', 'y_min': 0}
-        assert self.entry('weather', 'temperature')['display'] == {'precision': 1, 'chart': 'line', 'y_min': None}
+        assert self.entry('air-quality', 'pm25')['display'] == {'precision': 1, 'chart': 'line', 'y_min': 0, 'format': None}
+        assert self.entry('air-quality', 'particulates')['display'] == {'precision': 0, 'chart': 'line', 'y_min': 0, 'format': None}
+        assert self.entry('weather', 'temperature')['display'] == {'precision': 1, 'chart': 'line', 'y_min': None, 'format': None}
         # Totals in inches: bars from zero, hundredths.
         for entry_id in ('precipitation', 'eto', 'etr'):
-            assert self.entry('weather', entry_id)['display'] == {'precision': 2, 'chart': 'bar', 'y_min': 0}, entry_id
-        assert self.entry('weather', 'humidity')['display'] == {'precision': 1, 'chart': 'line', 'y_min': None}
-        assert self.entry('calheatscore', 'heat-score')['display'] == {'precision': 0, 'chart': 'bar', 'y_min': 0}
-        assert self.entry('hms-fire', 'fire-frp')['display'] == {'precision': 1, 'chart': 'bar', 'y_min': 0}
-        assert self.entry('emissions', 'facility-nox')['display'] == {'precision': 1, 'chart': 'bar', 'y_min': 0}
-        assert self.entry('emissions', 'methane-emission-rate')['display'] == {'precision': 1, 'chart': 'line', 'y_min': 0}
-        assert self.entry('hms-smoke', 'smoke-density')['display'] == {'precision': None, 'chart': None, 'y_min': None}
-        assert self.entry('forecasts', 'burn-status')['display'] == {'precision': None, 'chart': None, 'y_min': None}
-        assert self.entry('tempo', 'no2')['display'] == {'precision': None, 'chart': 'line', 'y_min': None}
+            assert self.entry('weather', entry_id)['display'] == {'precision': 2, 'chart': 'bar', 'y_min': 0, 'format': None}, entry_id
+        assert self.entry('weather', 'humidity')['display'] == {'precision': 1, 'chart': 'line', 'y_min': None, 'format': None}
+        assert self.entry('calheatscore', 'heat-score')['display'] == {'precision': 0, 'chart': 'bar', 'y_min': 0, 'format': None}
+        assert self.entry('hms-fire', 'fire-frp')['display'] == {'precision': 1, 'chart': 'bar', 'y_min': 0, 'format': None}
+        assert self.entry('emissions', 'facility-nox')['display'] == {'precision': 1, 'chart': 'bar', 'y_min': 0, 'format': None}
+        assert self.entry('emissions', 'methane-emission-rate')['display'] == {'precision': 1, 'chart': 'line', 'y_min': 0, 'format': None}
+        assert self.entry('hms-smoke', 'smoke-density')['display'] == {'precision': None, 'chart': None, 'y_min': None, 'format': None}
+        assert self.entry('forecasts', 'burn-status')['display'] == {'precision': None, 'chart': None, 'y_min': None, 'format': None}
+        assert self.entry('tempo', 'no2')['display'] == {'precision': None, 'chart': 'line', 'y_min': None, 'format': None}
         applications = self.entry('pesticide-use', 'applications')
-        assert applications['display'] == {'precision': 0, 'chart': 'bar', 'y_min': 0}
+        assert applications['display'] == {'precision': 0, 'chart': 'bar', 'y_min': 0, 'format': None}
         assert applications['units'] == 'applications' and applications['label'] == 'Applications'
 
     def test_every_entry_type_has_aggregate(self):
@@ -222,6 +222,13 @@ class DatasetCatalogTests(TestCase):
                    for e in ds['entry_types'])
         assert self.entry('hpi', 'hpi-pm25')['units'] == 'µg/m³'
         assert self.entry('hpi', 'hpi-pm25')['display']['precision'] == 1
+
+    def test_hpi_display_format_matches_fields(self):
+        # Percent fields are stored 0-1; without format a client shows 0.85 as "1%".
+        for f in HPI_FIELDS:
+            assert self.entry('hpi', f.id)['display']['format'] == f.format, f.id
+        assert self.entry('hpi', 'hpi-above-poverty')['display']['format'] == 'percent'
+        assert self.entry('hpi', 'hpi-above-poverty')['units'] == '%'
 
     def test_emissions_entry_types_match_api(self):
         ids = catalog.dataset_entry_types('emissions')

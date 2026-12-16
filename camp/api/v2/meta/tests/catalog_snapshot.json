@@ -8,6 +8,7 @@
      "available": false,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -31,6 +32,7 @@
      "available": false,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -47,6 +49,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -64,6 +67,7 @@
      "available": false,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -87,6 +91,7 @@
      "available": true,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -109,6 +114,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 0,
       "y_min": 0
      },
@@ -126,6 +132,7 @@
      "available": false,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -143,6 +150,7 @@
      "available": false,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -160,6 +168,7 @@
      "available": true,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -182,6 +191,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -199,6 +209,7 @@
      "available": false,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -221,6 +232,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -262,6 +274,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -284,6 +297,7 @@
      "aggregate": "sum",
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 2,
       "y_min": 0
      },
@@ -306,6 +320,7 @@
      "aggregate": "sum",
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 2,
       "y_min": 0
      },
@@ -328,6 +343,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -350,6 +366,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -372,6 +389,7 @@
      "aggregate": "sum",
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 2,
       "y_min": 0
      },
@@ -394,6 +412,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -416,6 +435,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -438,6 +458,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -460,6 +481,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -482,6 +504,7 @@
      "aggregate": null,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -498,6 +521,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": null
      },
@@ -538,6 +562,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": null,
       "precision": null,
       "y_min": null
      },
@@ -570,6 +595,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -602,6 +628,7 @@
      "aggregate": "sum",
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 0,
       "y_min": 0
      },
@@ -619,6 +646,7 @@
      "aggregate": "sum",
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 0,
       "y_min": 0
      },
@@ -636,6 +664,7 @@
      "aggregate": "sum",
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 0,
       "y_min": 0
      },
@@ -669,6 +698,7 @@
      "aggregate": "sum",
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 0,
       "y_min": 0
      },
@@ -701,6 +731,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 0,
       "y_min": 0
      },
@@ -717,6 +748,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": null,
       "precision": null,
       "y_min": null
      },
@@ -749,6 +781,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 0,
       "y_min": 0
      },
@@ -781,6 +814,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -811,6 +845,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -825,6 +860,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 1,
       "y_min": null
      },
@@ -839,6 +875,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -853,6 +890,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -867,6 +905,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -881,6 +920,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -895,6 +935,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -909,6 +950,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -923,6 +965,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -937,6 +980,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -951,6 +995,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -965,6 +1010,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -979,6 +1025,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "currency",
       "precision": 0,
       "y_min": null
      },
@@ -993,6 +1040,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1007,6 +1055,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1021,6 +1070,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1035,6 +1085,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1049,6 +1100,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1063,6 +1115,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1077,6 +1130,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1091,6 +1145,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1105,6 +1160,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1119,6 +1175,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1133,6 +1190,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1147,6 +1205,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1161,6 +1220,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1175,6 +1235,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 1,
       "y_min": null
      },
@@ -1189,6 +1250,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 3,
       "y_min": null
      },
@@ -1203,6 +1265,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 2,
       "y_min": null
      },
@@ -1217,6 +1280,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 0,
       "y_min": null
      },
@@ -1231,6 +1295,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1245,6 +1310,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1259,6 +1325,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 1,
       "y_min": null
      },
@@ -1273,6 +1340,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "number",
       "precision": 0,
       "y_min": null
      },
@@ -1287,6 +1355,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1301,6 +1370,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1315,6 +1385,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1329,6 +1400,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1343,6 +1415,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1357,6 +1430,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1371,6 +1445,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1385,6 +1460,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1399,6 +1475,7 @@
      "aggregate": null,
      "display": {
       "chart": null,
+      "format": "percent",
       "precision": 0,
       "y_min": null
      },
@@ -1429,6 +1506,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -1445,6 +1523,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -1461,6 +1540,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -1477,6 +1557,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -1493,6 +1574,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -1509,6 +1591,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -1525,6 +1608,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -1541,6 +1625,7 @@
      "aggregate": null,
      "display": {
       "chart": "bar",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -1557,6 +1642,7 @@
      "aggregate": null,
      "display": {
       "chart": "line",
+      "format": null,
       "precision": 1,
       "y_min": 0
      },
@@ -1590,6 +1676,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": null,
       "y_min": null
      },
@@ -1606,6 +1693,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": null,
       "y_min": null
      },
@@ -1622,6 +1710,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": null,
       "y_min": null
      },
@@ -1638,6 +1727,7 @@
      "aggregate": "mean",
      "display": {
       "chart": "line",
+      "format": null,
       "precision": null,
       "y_min": null
      },
