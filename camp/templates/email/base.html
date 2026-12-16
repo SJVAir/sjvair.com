@@ -1,0 +1,80 @@
+{% load sjvair %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no, url=no">
+<title>{{ subject|default:"SJVAir" }}</title>
+<style>
+  body { margin: 0; padding: 0; background: #f4f5f7; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+  .wrapper { width: 100%; background: #f4f5f7; border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+  .outer { width: 100%; max-width: 600px; margin: 0 auto; border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+  .header { background: #ffffff; padding: 28px 24px 22px; text-align: center; }
+  .header img { width: 197px; height: 50px; border: 0; display: inline-block; }
+  .rule { height: 3px; line-height: 3px; font-size: 0; background: #3498db; }
+  .card { background: #ffffff; padding: 36px 40px 32px; color: #333333; font-family: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+  .email-content { font-family: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; color: #333333; }
+  .email-content h1 { font-size: 24px; line-height: 1.2; font-weight: 700; margin: 0 0 14px; color: #1a1a1a; }
+  .email-content h2 { font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #6b6b6b; margin: 26px 0 12px; }
+  .email-content h3 { font-size: 16px; margin: 22px 0 10px; color: #1a1a1a; }
+  .email-content p { font-size: 15px; line-height: 1.5; margin: 0 0 18px; color: #333333; }
+  .email-content ul, .email-content ol { margin: 0 0 18px; padding-left: 22px; }
+  .email-content li { font-size: 15px; line-height: 1.5; margin: 0 0 6px; color: #333333; }
+  .email-content hr { border: 0; border-top: 1px solid #e3e5e8; height: 0; margin: 24px 0; }
+  .email-content a { color: #1f6fae; }
+  .email-content h1 a { color: #1a1a1a; text-decoration: none; }
+  .email-content strong { color: #1a1a1a; }
+  .email-content .email-fineprint { font-size: 12px; line-height: 1.4; color: #6b6b6b; margin: 0; }
+  .footer { background: #f4f5f7; padding: 26px 40px 30px; text-align: center; font-family: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+  .footer .org { font-weight: 700; font-size: 12px; color: #1a1a1a; margin: 0 0 4px; }
+  .footer p { font-size: 12px; line-height: 1.5; color: #6b6b6b; margin: 0; }
+  .footer .social { margin-top: 14px; }
+  .footer .social a { color: #6b6b6b; font-weight: 600; text-decoration: none; }
+  .footer a { color: #1f6fae; text-decoration: none; }
+
+  /* Mobile: premailer leaves @media rules in the <style> block; the
+     !important overrides the inlined desktop values. */
+  @media only screen and (max-width: 600px) {
+    .card { padding: 28px 22px !important; }
+    .footer { padding: 22px 22px 26px !important; }
+    .header img { width: 158px !important; height: 40px !important; }
+    .email-content p, .email-content li { font-size: 16px !important; }
+  }
+</style>
+</head>
+<body>
+<table role="presentation" class="wrapper" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f5f7">
+  <tr>
+    <td align="center" style="padding: 24px 12px;">
+      <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+      <table role="presentation" class="outer" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 600px;">
+        <tr>
+          <td class="header" align="center" bgcolor="#ffffff">
+            <a href="{{ '/'|urlify }}"><img src="{% absolute_static 'img/sjvair.png' %}" width="197" height="50" alt="SJVAir"></a>
+          </td>
+        </tr>
+        <tr>
+          <td class="rule" height="3" bgcolor="#3498db" style="height: 3px; line-height: 3px; font-size: 0;">&nbsp;</td>
+        </tr>
+        <tr>
+          <td class="card" bgcolor="#ffffff">
+            <div class="email-content">
+              {{ content|safe }}
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td class="footer">
+            <p class="org">SJVAir &middot; San Joaquin Valley Air Quality</p>
+            <p><a href="{{ '/'|urlify }}">SJVAir.com</a> &middot; <a href="{{ 'contact:form'|urlify }}">Contact us</a></p>
+            <p class="social">{% for label, url in social_links.items %}<a href="{{ url }}">{{ label }}</a>{% if not forloop.last %} &middot; {% endif %}{% endfor %}</p>
+          </td>
+        </tr>
+      </table>
+      <!--[if mso]></td></tr></table><![endif]-->
+    </td>
+  </tr>
+</table>
+</body>
+</html>

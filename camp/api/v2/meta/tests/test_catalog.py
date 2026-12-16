@@ -12,6 +12,8 @@ from camp.apps.calibrations.models import DefaultCalibration
 from camp.apps.forecasts.scales import get_aqi_forecast_scale, get_burn_status_scale
 from camp.apps.pesticides.scales import get_spray_notice_scale
 from camp.apps.hms.scales import get_fire_scale, get_smoke_scale
+from camp.apps.hpi.fields import HPI_FIELDS
+from camp.apps.hpi.scales import get_hpi_scales
 from camp.utils.test import get_response_data
 
 datasets_view = DatasetCatalogEndpoint.as_view()
@@ -39,7 +41,7 @@ class DatasetCatalogTests(TestCase):
 
     def test_lists_every_domain(self):
         assert [d['id'] for d in self.get()['datasets']] == list(catalog.DATASET_IDS)
-        assert len(catalog.DATASET_IDS) == 11
+        assert len(catalog.DATASET_IDS) == 12
 
     def test_places_url(self):
         url = reverse('api:v2:monitors:monitor-list')
@@ -126,25 +128,25 @@ class DatasetCatalogTests(TestCase):
     def test_every_entry_type_has_display(self):
         for dataset in self.get()['datasets']:
             for entry in dataset['entry_types']:
-                assert set(entry['display']) == {'precision', 'chart', 'y_min'}, entry['id']
+                assert set(entry['display']) == {'precision', 'chart', 'y_min', 'format'}, entry['id']
 
     def test_display_values(self):
-        assert self.entry('air-quality', 'pm25')['display'] == {'precision': 1, 'chart': 'line', 'y_min': 0}
-        assert self.entry('air-quality', 'particulates')['display'] == {'precision': 0, 'chart': 'line', 'y_min': 0}
-        assert self.entry('weather', 'temperature')['display'] == {'precision': 1, 'chart': 'line', 'y_min': None}
+        assert self.entry('air-quality', 'pm25')['display'] == {'precision': 1, 'chart': 'line', 'y_min': 0, 'format': None}
+        assert self.entry('air-quality', 'particulates')['display'] == {'precision': 0, 'chart': 'line', 'y_min': 0, 'format': None}
+        assert self.entry('weather', 'temperature')['display'] == {'precision': 1, 'chart': 'line', 'y_min': None, 'format': None}
         # Totals in inches: bars from zero, hundredths.
         for entry_id in ('precipitation', 'eto', 'etr'):
-            assert self.entry('weather', entry_id)['display'] == {'precision': 2, 'chart': 'bar', 'y_min': 0}, entry_id
-        assert self.entry('weather', 'humidity')['display'] == {'precision': 1, 'chart': 'line', 'y_min': None}
-        assert self.entry('calheatscore', 'heat-score')['display'] == {'precision': 0, 'chart': 'bar', 'y_min': 0}
-        assert self.entry('hms-fire', 'fire-frp')['display'] == {'precision': 1, 'chart': 'bar', 'y_min': 0}
-        assert self.entry('emissions', 'facility-nox')['display'] == {'precision': 1, 'chart': 'bar', 'y_min': 0}
-        assert self.entry('emissions', 'methane-emission-rate')['display'] == {'precision': 1, 'chart': 'line', 'y_min': 0}
-        assert self.entry('hms-smoke', 'smoke-density')['display'] == {'precision': None, 'chart': None, 'y_min': None}
-        assert self.entry('forecasts', 'burn-status')['display'] == {'precision': None, 'chart': None, 'y_min': None}
-        assert self.entry('tempo', 'no2')['display'] == {'precision': None, 'chart': 'line', 'y_min': None}
+            assert self.entry('weather', entry_id)['display'] == {'precision': 2, 'chart': 'bar', 'y_min': 0, 'format': None}, entry_id
+        assert self.entry('weather', 'humidity')['display'] == {'precision': 1, 'chart': 'line', 'y_min': None, 'format': None}
+        assert self.entry('calheatscore', 'heat-score')['display'] == {'precision': 0, 'chart': 'bar', 'y_min': 0, 'format': None}
+        assert self.entry('hms-fire', 'fire-frp')['display'] == {'precision': 1, 'chart': 'bar', 'y_min': 0, 'format': None}
+        assert self.entry('emissions', 'facility-nox')['display'] == {'precision': 1, 'chart': 'bar', 'y_min': 0, 'format': None}
+        assert self.entry('emissions', 'methane-emission-rate')['display'] == {'precision': 1, 'chart': 'line', 'y_min': 0, 'format': None}
+        assert self.entry('hms-smoke', 'smoke-density')['display'] == {'precision': None, 'chart': None, 'y_min': None, 'format': None}
+        assert self.entry('forecasts', 'burn-status')['display'] == {'precision': None, 'chart': None, 'y_min': None, 'format': None}
+        assert self.entry('tempo', 'no2')['display'] == {'precision': None, 'chart': 'line', 'y_min': None, 'format': None}
         applications = self.entry('pesticide-use', 'applications')
-        assert applications['display'] == {'precision': 0, 'chart': 'bar', 'y_min': 0}
+        assert applications['display'] == {'precision': 0, 'chart': 'bar', 'y_min': 0, 'format': None}
         assert applications['units'] == 'applications' and applications['label'] == 'Applications'
 
     def test_every_entry_type_has_aggregate(self):
@@ -166,6 +168,7 @@ class DatasetCatalogTests(TestCase):
             'forecasts': ['aqi-forecast', 'burn-status'],
             'calheatscore': ['heat-score'],
             'calenviroscreen': ['ces-score'],
+            'hpi': [f.id for f in HPI_FIELDS],
             'emissions': catalog.dataset_entry_types('emissions'),
         }
         for dataset in self.get()['datasets']:
@@ -188,23 +191,44 @@ class DatasetCatalogTests(TestCase):
         assert by_id['pesticide-notices']['meta_url'] == reverse('api:v2:pesticides:pesticides-meta')
         assert by_id['forecasts']['meta_url'] == reverse('api:v2:forecasts:forecast-meta')
         assert by_id['calheatscore']['meta_url'] == reverse('api:v2:calheatscore:calheatscore-meta')
+        assert by_id['weather']['meta_url'] == reverse('api:v2:monitors:weather-meta')
+        assert by_id['air-quality']['meta_url'] == reverse('api:v2:monitors:monitor-meta')
 
     def test_domain_scale_labels_match_catalog(self):
         scales = [
             get_heat_scale(), get_smoke_scale(), get_fire_scale(),
             get_aqi_forecast_scale(), get_burn_status_scale(), get_spray_notice_scale(),
+            *get_hpi_scales().values(),
         ]
         assert {s.id for s in scales} == {
-            'heat-score', 'smoke-density', 'fire-frp', 'aqi-forecast', 'burn-status', 'spray-notice'}
+            'heat-score', 'smoke-density', 'fire-frp', 'aqi-forecast', 'burn-status', 'spray-notice',
+            *(f.id for f in HPI_FIELDS)}
         for scale in scales:
             entry = next(
                 e for d in self.get()['datasets'] for e in d['entry_types'] if e['id'] == scale.id
             )
             assert scale.label == entry['label'], scale.id
 
-    def test_licenses_only_asserted_for_federal_works(self):
+    def test_licenses_asserted_for_federal_works_and_publisher_licensed_data(self):
         licenses = {d['id']: d['license'] for d in self.get()['datasets']}
-        assert {k for k, v in licenses.items() if v} == {'hms-smoke', 'hms-fire', 'tempo'}
+        assert {k for k, v in licenses.items() if v} == {'hms-smoke', 'hms-fire', 'tempo', 'hpi'}
+
+    def test_hpi_dataset(self):
+        ds = next(d for d in self.get()['datasets'] if d['id'] == 'hpi')
+        assert ds['geographies'] == ['tract']
+        assert ds['meta_url'] == reverse('api:v2:hpi:hpi3-meta')
+        assert [e['id'] for e in ds['entry_types']] == [f.id for f in HPI_FIELDS]
+        assert all(e['resolutions'] == [] and e['aggregate'] is None and e['kind'] == 'other'
+                   for e in ds['entry_types'])
+        assert self.entry('hpi', 'hpi-pm25')['units'] == 'µg/m³'
+        assert self.entry('hpi', 'hpi-pm25')['display']['precision'] == 1
+
+    def test_hpi_display_format_matches_fields(self):
+        # Percent fields are stored 0-1; without format a client shows 0.85 as "1%".
+        for f in HPI_FIELDS:
+            assert self.entry('hpi', f.id)['display']['format'] == f.format, f.id
+        assert self.entry('hpi', 'hpi-above-poverty')['display']['format'] == 'percent'
+        assert self.entry('hpi', 'hpi-above-poverty')['units'] == '%'
 
     def test_emissions_entry_types_match_api(self):
         ids = catalog.dataset_entry_types('emissions')
@@ -226,6 +250,19 @@ LAUNCH_ENTRY_TYPES = {
     'forecasts': {'aqi-forecast', 'burn-status'},
     'calheatscore': {'heat-score'},
     'calenviroscreen': {'ces-score'},
+    'hpi': {
+        'hpi-score', 'hpi-life-expectancy', 'hpi-economic', 'hpi-education', 'hpi-social',
+        'hpi-transportation', 'hpi-housing', 'hpi-healthcare-access', 'hpi-clean-environment',
+        'hpi-neighborhood', 'hpi-above-poverty', 'hpi-employed', 'hpi-per-capita-income',
+        'hpi-bachelors-education', 'hpi-high-school-enrollment', 'hpi-preschool-enrollment',
+        'hpi-voting', 'hpi-census-response', 'hpi-automobile-access', 'hpi-active-commuting',
+        'hpi-insured-adults', 'hpi-park-access', 'hpi-tree-canopy', 'hpi-retail-density',
+        'hpi-homeownership', 'hpi-housing-habitability', 'hpi-uncrowded-housing',
+        'hpi-homeowner-cost-burden', 'hpi-renter-cost-burden', 'hpi-pm25', 'hpi-ozone',
+        'hpi-diesel-pm', 'hpi-drinking-water', 'hpi-population', 'hpi-group-quarters',
+        'hpi-hispanic-latino', 'hpi-white', 'hpi-black', 'hpi-asian', 'hpi-multiracial',
+        'hpi-american-indian', 'hpi-pacific-islander', 'hpi-other-race',
+    },
     'emissions': {
         'facility-nox', 'facility-rog', 'facility-pm', 'facility-pm10', 'facility-sox', 'facility-co',
         'facility-tog', 'facility-nh3', 'methane-emission-rate',

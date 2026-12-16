@@ -1,0 +1,156 @@
+# Two fake Fresno County census tracts (plus the county) for HPI tests.
+# PKs start at 2001 to avoid conflicts with regions.yaml and calenviroscreen.yaml.
+
+- model: regions.region
+  pk: 2001
+  fields:
+    name: Census Tract 2.01
+    slug: tract-06019000201
+    type: tract
+    external_id: '06019000201'
+    metadata:
+      countyfp: '019'
+      namelsad: Census Tract 2.01
+    boundary: 2003
+
+- model: regions.region
+  pk: 2003
+  fields:
+    name: Fresno County
+    slug: fresno
+    type: county
+    external_id: '06019'
+    metadata:
+      countyfp: '019'
+      namelsad: Fresno County
+    boundary: 2005
+
+- model: regions.region
+  pk: 2002
+  fields:
+    name: Census Tract 2.02
+    slug: tract-06019000202
+    type: tract
+    external_id: '06019000202'
+    boundary: 2004
+
+- model: regions.boundary
+  pk: 2001
+  fields:
+    region: 2001
+    version: '2010'
+    metadata: {}
+    geometry: SRID=4326;MULTIPOLYGON (((-119.8 36.7, -119.7 36.7, -119.7 36.8, -119.8 36.8, -119.8 36.7)))
+
+- model: regions.boundary
+  pk: 2002
+  fields:
+    region: 2002
+    version: '2010'
+    metadata: {}
+    geometry: SRID=4326;MULTIPOLYGON (((-119.7 36.7, -119.6 36.7, -119.6 36.8, -119.7 36.8, -119.7 36.7)))
+
+- model: regions.boundary
+  pk: 2003
+  fields:
+    region: 2001
+    version: '2020'
+    metadata: {}
+    geometry: SRID=4326;MULTIPOLYGON (((-119.8 36.7, -119.7 36.7, -119.7 36.8, -119.8 36.8, -119.8 36.7)))
+
+- model: regions.boundary
+  pk: 2004
+  fields:
+    region: 2002
+    version: '2020'
+    metadata: {}
+    geometry: SRID=4326;MULTIPOLYGON (((-119.7 36.7, -119.6 36.7, -119.6 36.8, -119.7 36.8, -119.7 36.7)))
+
+- model: regions.boundary
+  pk: 2005
+  fields:
+    region: 2003
+    version: '2023'
+    metadata: {}
+    geometry: SRID=4326;MULTIPOLYGON (((-120 36, -119 36, -119 37, -120 37, -120 36)))
+
+- model: hpi.hpi3
+  pk: 1
+  fields:
+    boundary: 2003  # 2020
+    population: 4200
+    pct_group_quarters: 0.01
+    leb: 80.1
+    leb_p: 0.7
+    hpi: 0.5
+    hpi_p: 0.62
+    hpi_quartile: 3
+    least_healthy_25pct: false
+    economic: 0.4
+    economic_p: 0.58
+    education: 0.3
+    education_p: 0.55
+    housing: 0.2
+    housing_p: 0.45
+    abovepoverty: 0.85
+    abovepoverty_p: 0.6
+    water_contam: 0.3
+    water_contam_p: 0.5
+    pm25: 11.2
+    pm25_p: 0.1
+    pop_latino_pct: 0.55
+    pop_white_pct: 0.3
+    pop_asian_pct: 0.1
+    pop_other_pct: 0.05
+    source_version: '2022-10-01'
+
+- model: hpi.hpi3
+  pk: 2
+  fields:
+    boundary: 2004  # 2020
+    population: 3900
+    pct_group_quarters: 0.0
+    leb: 74.3
+    leb_p: 0.1
+    hpi: -0.8
+    hpi_p: 0.12
+    hpi_quartile: 1
+    least_healthy_25pct: true
+    economic: -0.9
+    economic_p: 0.08
+    education: -0.7
+    education_p: 0.1
+    housing: -0.5
+    housing_p: 0.2
+    abovepoverty: 0.6
+    abovepoverty_p: 0.1
+    water_contam: 0.7
+    water_contam_p: 0.9
+    pm25: 14.9
+    pm25_p: 0.05
+    pop_latino_pct: 0.8
+    pop_white_pct: 0.1
+    pop_asian_pct: 0.05
+    pop_other_pct: 0.05
+    source_version: '2022-10-01'
+
+- model: hpi.hpi3
+  pk: 3
+  fields:
+    boundary: 2001  # 2010
+    population: 4000
+    pct_group_quarters: 0.02
+    urban_type: 'Urban'
+    leb: 79.0
+    leb_p: 0.6
+    hpi: 0.3
+    hpi_p: 0.55
+    hpi_quartile: 3
+    least_healthy_25pct: false
+    economic: 0.2
+    economic_p: 0.5
+    pm25: 12.0
+    pm25_p: 0.2
+    pop_latino_pct: 0.5
+    pop_white_pct: 0.35
+    source_version: '2018-06-01'

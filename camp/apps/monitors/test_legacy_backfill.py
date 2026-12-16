@@ -11,6 +11,7 @@ import pytest
 from camp.apps.entries import models as entry_models
 from camp.apps.monitors.legacy_backfill import (
     LEGACY_BACKFILL_MAP, PM_COLUMN_CUTOVER, build_raw_entry, chunk_start_for, find_missing_raw_entries,
+    load_legacy_rows,
     monitors_with_legacy_data_in, find_incomplete_pipelines, monitors_with_incomplete_pipelines_in,
     pipeline_entry_models,
 )
@@ -421,7 +422,7 @@ class BackfillMonitorChunkResilienceTests(TestCase):
     def test_unexpected_error_still_counts_down(self):
         from unittest.mock import patch
         from camp.apps.monitors.tasks import backfill_monitor_chunk
-        with patch('camp.apps.monitors.tasks.find_missing_raw_entries', side_effect=KeyError('boom')):
+        with patch('camp.apps.monitors.tasks.load_legacy_rows', side_effect=KeyError('boom')):
             with pytest.raises(KeyError):
                 backfill_monitor_chunk.call_local(
                     self.job.pk, str(self.monitor.pk), self.chunk_start, self.chunk_end, 1)
@@ -435,6 +436,77 @@ class BackfillMonitorChunkResilienceTests(TestCase):
         backfill_monitor_chunk(self.job.pk, deleted_id, self.chunk_start, self.chunk_end, 1)
         self.job.refresh_from_db()
         assert self.job.pending_tasks == 0
+
+
+
+class BackfillMonitorChunkReadOnceTests(TestCase):
+    fixtures = ['purple-air.yaml']
+
+    def setUp(self):
+        self.monitor = PurpleAir.objects.first()
+        self.chunk_start = _ts(2023, 1, 1)
+        self.chunk_end = _ts(2023, 1, 2)
+        self.job = EntryBackfillJob.objects.create(
+            cursor=self.chunk_end, range_start=_ts(2020, 1, 1), range_end=self.chunk_end,
+            chunk_start=self.chunk_start, pending_tasks=1, batch_id=1,
+        )
+        for minute, sensor in ((0, 'a'), (0, 'b'), (2, 'a'), (4, 'a')):
+            Entry.objects.create(
+                monitor=self.monitor, sensor=sensor, location=self.monitor.location,
+                timestamp=self.chunk_start + timedelta(minutes=minute),
+                pm25_reported=Decimal('8.00'), pm10=Decimal('3.00'), pm100=Decimal('12.00'),
+                humidity=Decimal('40.0'), fahrenheit=Decimal('70.0'), pressure=Decimal('1013.25'),
+                particles_03um=Decimal('1.0'), particles_05um=Decimal('2.0'),
+                particles_10um=Decimal('3.0'), particles_25um=Decimal('4.0'),
+                particles_50um=Decimal('5.0'), particles_100um=Decimal('6.0'),
+            )
+
+    def test_reads_the_legacy_window_once_for_every_entry_model(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from camp.apps.monitors.tasks import backfill_monitor_chunk
+
+        with CaptureQueriesContext(connection) as ctx:
+            backfill_monitor_chunk(self.job.pk, str(self.monitor.pk), self.chunk_start, self.chunk_end, 1)
+
+        legacy_reads = [
+            q['sql'] for q in ctx.captured_queries
+            if q['sql'].lstrip().upper().startswith('SELECT') and '"monitors_entry"' in q['sql']
+        ]
+        assert len(legacy_reads) == 1
+        raw = {'stage': 'raw', 'monitor': self.monitor}
+        assert entry_models.PM25.objects.filter(**raw).count() == 4
+        assert entry_models.PM10.objects.filter(**raw).count() == 4
+        assert entry_models.PM100.objects.filter(**raw).count() == 4
+        assert entry_models.Particulates.objects.filter(**raw).count() == 4
+        assert entry_models.Temperature.objects.filter(**raw).count() == 3
+        assert entry_models.Humidity.objects.filter(**raw).count() == 3
+        assert entry_models.Pressure.objects.filter(**raw).count() == 3
+        self.job.refresh_from_db()
+        assert self.job.pending_tasks == 0
+
+    def test_preloaded_rows_give_the_same_entries_as_the_per_model_query(self):
+        # Rows with only some fields set: each model must still skip the rest.
+        Entry.objects.create(
+            monitor=self.monitor, sensor='a', location=self.monitor.location,
+            timestamp=self.chunk_start + timedelta(hours=1), humidity=Decimal('50.0'),
+        )
+        rows = load_legacy_rows(self.monitor, self.chunk_start, self.chunk_end)
+
+        def fields(entry):
+            skip = {'id', 'created', 'modified'}
+            return {
+                f.attname: getattr(entry, f.attname)
+                for f in entry._meta.concrete_fields if f.attname not in skip
+            }
+
+        for entry_model, mapping in LEGACY_BACKFILL_MAP[PurpleAir].items():
+            queried = find_missing_raw_entries(
+                self.monitor, entry_model, mapping, self.chunk_start, self.chunk_end)
+            preloaded = find_missing_raw_entries(
+                self.monitor, entry_model, mapping, self.chunk_start, self.chunk_end, legacy_rows=rows)
+            assert queried, entry_model.__name__
+            assert [fields(e) for e in preloaded] == [fields(e) for e in queried], entry_model.__name__
 
 
 from camp.apps.monitors.tasks import backfill_legacy_entries_tick
@@ -518,7 +590,7 @@ class BackfillLegacyEntriesTickStalenessTests(TestCase):
 
     @override_settings(
         EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
-        ADMINS=[('Test Admin', 'admin@example.com')],
+        ADMIN_EMAILS=['admin@example.com'],
     )
     def test_repeated_staleness_eventually_marks_job_failed(self):
         self.job.consecutive_failures = 4  # one below the threshold of 5
@@ -567,13 +639,40 @@ class BackfillLegacyEntriesTickStalenessTests(TestCase):
         assert self.job.cursor == self.range_end  # the unfinished chunk wasn't skipped
         assert self.job.consecutive_failures == 0
 
+    @override_settings(
+        ADMIN_EMAILS=['admin@example.com'],
+        EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+    )
+    def test_failure_notice_goes_to_admins(self):
+        self.job.consecutive_failures = 4
+        self.job.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            backfill_legacy_entries_tick()
+        self.job.refresh_from_db()
+        assert self.job.last_error
+        assert len(mail.outbox) == 1
+        message = mail.outbox[0]
+        assert message.to == ['admin@example.com']
+        assert message.subject.startswith('[SJVAir] ') and message.subject.endswith(' failed')
+        assert self.job.last_error in message.body
+        assert 'Cursor' in message.body
+        assert message.alternatives
+
+    @override_settings(ADMIN_EMAILS=[])
+    def test_failure_notice_without_admins_sends_nothing(self):
+        self.job.consecutive_failures = 4
+        self.job.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            backfill_legacy_entries_tick()
+        assert len(mail.outbox) == 0
+
     def test_mail_error_does_not_roll_back_failed_state(self):
         from unittest.mock import patch
         import pytest
 
         self.job.consecutive_failures = 4
         self.job.save()
-        with patch('camp.apps.monitors.tasks.mail_admins', side_effect=OSError('smtp down')):
+        with patch('camp.apps.monitors.emails.BackfillFailedEmail.send', side_effect=OSError('smtp down')):
             with pytest.raises(OSError):
                 with self.captureOnCommitCallbacks(execute=True):
                     backfill_legacy_entries_tick()
@@ -963,7 +1062,7 @@ class ReprocessLegacyPipelineTickStalenessTests(TestCase):
 
     @override_settings(
         EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
-        ADMINS=[('Test Admin', 'admin@example.com')],
+        ADMIN_EMAILS=['admin@example.com'],
     )
     def test_repeated_staleness_eventually_marks_job_failed(self):
         self.job.consecutive_failures = 4  # one below the threshold of 5

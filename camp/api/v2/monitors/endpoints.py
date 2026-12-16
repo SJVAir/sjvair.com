@@ -26,6 +26,7 @@ from camp.apps.entries.models import BaseEntry, PM25
 from camp.apps.entries.stages import STAGE_DESCRIPTIONS, Stage
 from camp.apps.entries.tasks import data_export
 from camp.apps.entries.utils import get_entry_model_by_name
+from camp.apps.monitors.cimis.scales import WEATHER_NOTES, get_weather_scales
 from camp.apps.monitors.models import LatestEntry, Monitor
 from camp.utils.forms import LatLonForm
 from camp.utils.datetime import make_aware
@@ -84,18 +85,12 @@ class EntryMixin(EntryTypeMixin):
         return queryset
 
 
-class MonitorList(CachedEndpointMixin, MonitorMixin, generics.ListEndpoint):
-    """List all air quality monitors."""
-
-    cache_refresh = True
-    cache_refresh_name = 'api:v2:monitors:monitor-list'
-    cache_encoded = True
-    cache_key_version = 1  # entries are encoded bytes, not data
-    cache_timeout = 90
-
-    filter_class = MonitorFilter
-    paginate = False
-    streaming = True
+class DatasetParamMixin:
+    """
+    `?dataset=`: absent or `air-quality` (the default), or a value of
+    settings.MONITOR_OPT_IN_TYPES. List it before CachedEndpointMixin, so an
+    unknown value is rejected ahead of the cache.
+    """
 
     def get(self, request, *args, **kwargs):
         # Validated ahead of the cache so an error is never stored or served as data.
@@ -109,6 +104,9 @@ class MonitorList(CachedEndpointMixin, MonitorMixin, generics.ListEndpoint):
     def get_datasets(self):
         return {'air-quality', *settings.MONITOR_OPT_IN_TYPES.values()}
 
+    def get_dataset(self):
+        return self.request.GET.get('dataset', 'air-quality')
+
     def get_cache_key_params(self):
         # ?dataset=air-quality is the default list (the catalog links it), so
         # it reads the same prewarmed entry as the bare URL.
@@ -117,9 +115,23 @@ class MonitorList(CachedEndpointMixin, MonitorMixin, generics.ListEndpoint):
             params.pop('dataset')
         return params
 
+
+class MonitorList(DatasetParamMixin, CachedEndpointMixin, MonitorMixin, generics.ListEndpoint):
+    """List all air quality monitors."""
+
+    cache_refresh = True
+    cache_refresh_name = 'api:v2:monitors:monitor-list'
+    cache_encoded = True
+    cache_key_version = 1  # entries are encoded bytes, not data
+    cache_timeout = 90
+
+    filter_class = MonitorFilter
+    paginate = False
+    streaming = True
+
     def get_queryset(self):
         queryset = super().get_queryset()
-        dataset = self.request.GET.get('dataset')
+        dataset = self.get_dataset()
         if dataset in settings.MONITOR_OPT_IN_TYPES.values():
             lookup = Q()
             for subclass in Monitor.get_opt_in_subclasses(dataset):
@@ -315,6 +327,16 @@ class MonitorMetaEndpoint(CachedEndpointMixin, MonitorMetaPayload):
         return response
 
 
+class MonitorWeatherMeta(generics.Endpoint):
+    """The weather scales and the note on how the stations measure."""
+
+    def get(self, request, *args, **kwargs):
+        scales = {s.id: s.to_json() for s in get_weather_scales()}
+        response = http.Http200({'data': {'scales': scales, 'notes': WEATHER_NOTES}})
+        response['Cache-Control'] = 'public, max-age=3600'
+        return response
+
+
 class MonitorDetail(CachedEndpointMixin, MonitorMixin, generics.DetailEndpoint):
     """Retrieve a single monitor by ID, including its latest sensor readings."""
 
@@ -505,8 +527,16 @@ class ClosestMonitor(MonitorMixin, EntryTypeMixin, generics.ListEndpoint):
         return super().serialize(source, fields, include, exclude, fixup)
 
 
-class CurrentData(CachedEndpointMixin, MonitorMixin, EntryTypeMixin, generics.ListEndpoint):
-    """List monitors with recent, healthy data for the specified entry type. Suitable for map display."""
+class CurrentData(DatasetParamMixin, CachedEndpointMixin, MonitorMixin, EntryTypeMixin, generics.ListEndpoint):
+    """
+    List monitors with recent data for the specified entry type, health-gated on PM2.5 only on the
+    default path. Suitable for map display.
+
+    `?dataset=` picks the monitors: absent or `air-quality` (the default) lists the public
+    monitors that publish the entry type; an opt-in dataset (a value of
+    settings.MONITOR_OPT_IN_TYPES, e.g. `weather`) lists that dataset's visible monitor types
+    that record it, with their latest reading. Any other value is a 400.
+    """
 
     cache_refresh = True
     cache_refresh_kwargs = [{'entry_type': E.entry_type} for E in BaseEntry.get_subclasses()]
@@ -522,13 +552,39 @@ class CurrentData(CachedEndpointMixin, MonitorMixin, EntryTypeMixin, generics.Li
     streaming = True
 
     def get_queryset(self, *args, **kwargs):
+        dataset = self.get_dataset()
+        if dataset == 'air-quality':
+            queryset = (super()
+                .get_queryset(*args, **kwargs)
+                .get_public()
+                .published_for(self.entry_model)
+                .filter(position__isnull=False)
+            )
+            # Health checks score the dual-channel PM2.5 sensors only, so
+            # they don't gate other pollutants (e.g. a VOZbox's O3).
+            return self._active_with_latest(queryset, healthy=self.entry_model is PM25)
+
+        # An opt-in dataset: its monitor types that record this entry type,
+        # with their latest reading (no published_for, no health gate).
+        types = [
+            subclass for subclass in Monitor.get_opt_in_subclasses(dataset)
+            if self.entry_model in subclass.ENTRY_CONFIG
+        ]
+        if not types:
+            return []
+
+        lookup = Q()
+        for subclass in types:
+            lookup |= Q(**subclass.type_queryset_filter())
         queryset = (super()
             .get_queryset(*args, **kwargs)
-            .get_public()
-            .published_for(self.entry_model)
+            .filter(is_hidden=False)
+            .filter(lookup)
             .filter(position__isnull=False)
         )
+        return self._active_with_latest(queryset)
 
+    def _active_with_latest(self, queryset, healthy=False):
         # Only monitors that are recently active. An EXISTS, not
         # get_active()'s join + DISTINCT: that join repeats each monitor once
         # per LatestEntry row, and the inflated row estimate pushed the plan
@@ -538,10 +594,8 @@ class CurrentData(CachedEndpointMixin, MonitorMixin, EntryTypeMixin, generics.Li
             LatestEntry.objects.filter(monitor_id=OuterRef('pk'), timestamp__gte=cutoff)
         )).order_by('name', 'id')  # Meta.ordering, with the id tiebreak the DISTINCT's sort gave
 
-        # ...and, for PM2.5, recently healthy. Health checks score the
-        # dual-channel PM2.5 sensors only, so they don't gate other
-        # pollutants (e.g. a VOZbox's O3).
-        if self.entry_model is PM25:
+        # ...and, when asked, recently healthy.
+        if healthy:
             queryset = queryset.filter_healthy(
                 hours=settings.MONITOR_HEALTHY_WINDOW_HOURS,
                 threshold=settings.MONITOR_HEALTHY_THRESHOLD,

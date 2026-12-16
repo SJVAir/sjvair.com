@@ -114,3 +114,22 @@ class OpenAPISchemaTests(TestCase):
         assert not any(p['name'] == 'year' for p in list_params)
         detail_params = self.paths['/calenviroscreen/5.0/{tract}/']['get']['parameters']
         assert not any(p['name'] == 'year' for p in detail_params)
+
+    def test_hpi3_paths_are_documented(self):
+        assert any(p.endswith('hpi/3.0/') for p in self.paths)
+        assert any(p.endswith('hpi/3.0/{tract}/') for p in self.paths)
+        assert any(p.endswith('hpi/3.0/meta/') for p in self.paths)
+        assert any(p.endswith('hpi/3.0/values/') for p in self.paths)
+
+    def test_hpi3_year_query_param_is_documented(self):
+        list_params = self.paths['/hpi/3.0/']['get']['parameters']
+        assert any(p['name'] == 'year' for p in list_params)
+        detail_params = self.paths['/hpi/3.0/{tract}/']['get']['parameters']
+        assert any(p['name'] == 'year' for p in detail_params)
+
+    def test_hpi_values_documents_required_field(self):
+        path = self.paths['/hpi/3.0/values/']['get']
+        params = {p['name']: p for p in path['parameters']}
+        assert 'field' in params
+        assert params['field']['required'] is True
+        assert params['field']['in'] == 'query'

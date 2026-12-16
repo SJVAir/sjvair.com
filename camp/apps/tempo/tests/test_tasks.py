@@ -185,6 +185,28 @@ class CheckEarthdataTokenExpiryTests(TestCase):
 
         assert len(mail.outbox) == 0
 
+    @override_settings(
+        TEMPO_ALERT_EMAILS=['ops@example.com'],
+        EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+    )
+    def test_subject_pluralizes_and_sender_is_server(self):
+        from django.conf import settings
+        for days, subject in [(1, 'TEMPO Earthdata token expires in 1 day'),
+                              (5, 'TEMPO Earthdata token expires in 5 days')]:
+            mail.outbox.clear()
+            with override_config(EARTHDATA_TOKEN_EXPIRES_AT=localtime() + timedelta(days=days)):
+                check_earthdata_token_expiry.call_local()
+            assert mail.outbox[0].subject == subject
+            assert mail.outbox[0].to == ['ops@example.com']
+            assert mail.outbox[0].from_email == settings.SERVER_EMAIL
+            assert mail.outbox[0].alternatives
+
+    @override_settings(TEMPO_ALERT_EMAILS=[])
+    def test_no_recipients_sends_nothing(self):
+        with override_config(EARTHDATA_TOKEN_EXPIRES_AT=localtime() + timedelta(days=5)):
+            check_earthdata_token_expiry.call_local()
+        assert len(mail.outbox) == 0
+
     @override_settings(TEMPO_ALERT_EMAILS=['ops@example.com'])
     def test_sends_an_email_when_within_ten_days_of_expiry(self):
         soon = localtime() + timedelta(days=5)

@@ -260,6 +260,7 @@ DATASET_SPANS = {
     'calheatscore': lambda entry_type: min_max(CalHeatScore.objects.all(), 'date'),
     # A static release: no date range.
     'calenviroscreen': lambda entry_type: make_span(None, None),
+    'hpi': lambda entry_type: make_span(None, None),
     'emissions': emissions_span,
     'tempo': tempo_span,
 }
