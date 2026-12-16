@@ -236,7 +236,14 @@ class Command(BaseCommand):
                 if no_success >= MAX_CONSECUTIVE_NO_SUCCESS:
                     raise CommandError(f'{no_success} failures in a row with no success between them; re-run to resume')
                 if empty_streak >= MAX_CONSECUTIVE_EMPTY:
-                    raise CommandError(f'{empty_streak} empty responses in a row; CARB may be failing quietly. Re-run to resume')
+                    # Either CARB is failing quietly or these facilities are genuinely absent from the release.
+                    # A facility that already holds this report with PM2.5 tells which: if CARB still answers
+                    # for it, the streak is real absences. Asked once per streak (the next trip needs 25 more).
+                    last_start = self.wait(pause, last_start)
+                    if not self.canary_is_healthy(report):
+                        raise CommandError(f'{empty_streak} empty responses in a row; CARB may be failing quietly. Re-run to resume')
+                    self.mark_pending(pending, report)
+                    empty_streak = 0
             self.mark_pending(pending, report)
             if probe_failures and not counts['fetched'] and not Facility.objects.filter(pollution_map_report=report).exists():
                 raise self.bad_report(report, first_failed, probe_failures)
@@ -286,6 +293,23 @@ class Command(BaseCommand):
             for name, (rho, n) in figures.items():
                 parts.append(f'{name} {"n/a" if rho is None else f"{rho:.2f}"} over {n:,}')
             self.stdout.write(f'{year} rank agreement with CARB: {", ".join(parts)}')
+
+    @staticmethod
+    def canary_is_healthy(report):
+        """
+        Does CARB still answer with data for a facility that already holds this report and has PM2.5?
+        Always the lowest pk, so every run asks about the same one. False when there is none, or it
+        fails or comes back empty.
+        """
+        canary = pollution_map.fetchable(
+            Facility.objects.filter(pollution_map_report=report, emissions__pm25__isnull=False)
+        ).select_related('air_district').order_by('pk').first()
+        if canary is None:
+            return False
+        try:
+            return bool(pollution_map.fetch_facility(pollution_map.geoid(canary), report))
+        except (pollution_map.FetchError, pollution_map.ReportError):
+            return False
 
     @staticmethod
     def mark_pending(pending, report):

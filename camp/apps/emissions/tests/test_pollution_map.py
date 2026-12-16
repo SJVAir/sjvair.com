@@ -181,6 +181,7 @@ class ImportCommandTests(TestCase):
         self.index = INDEX
         self.map_failures = 0
         self.statuses = {}
+        self.later_bodies = {}
         self.requests = []
         self.specs = {
             '10_SJV_SJU_1': [
@@ -220,6 +221,8 @@ class ImportCommandTests(TestCase):
             return MagicMock(status_code=200, text=self.index, headers={})
         geoid = url.split('geoid=%27')[1].split('%27')[0]
         status = self.statuses.get(geoid, 200)
+        if geoid in self.later_bodies and self.facility_requests().count(geoid) > 1:
+            return MagicMock(status_code=status, text=self.later_bodies[geoid], headers={})
         return MagicMock(status_code=status, text=self.bodies.get(geoid, EMPTY), headers={})
 
     def requested_urls(self):
@@ -561,6 +564,7 @@ class ImportCommandTests(TestCase):
                 name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
                 metadata_year=2024, point=plant.point,
             )
+        self.later_bodies['10_SJV_SJU_1'] = EMPTY
         with pytest.raises(CommandError, match='25 empty responses in a row'):
             self.run_command()
         assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
@@ -576,6 +580,7 @@ class ImportCommandTests(TestCase):
 
     def test_a_stopped_empty_streak_leaves_its_facilities_unmarked(self):
         copies = self.add_copies(30)
+        self.later_bodies['10_SJV_SJU_1'] = EMPTY
         with pytest.raises(CommandError, match='25 empty responses in a row'):
             self.run_command()
         marked = Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='')
@@ -583,9 +588,45 @@ class ImportCommandTests(TestCase):
         # Facility 2's empty answer was followed by a real one (3), so it is marked.
         assert Facility.objects.get(pk=2).pollution_map_report != ''
         self.requests.clear()
+        self.bodies['10_SJV_SJU_1'] = EMPTY
         with pytest.raises(CommandError):
             self.run_command()
         assert self.facility_requests()[0] == '10_SJV_SJU_100'
+
+    def test_a_streak_of_absent_facilities_passes_when_the_canary_still_answers(self):
+        copies = self.add_copies(30)
+        out = self.run_command()
+        marked = Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='')
+        assert marked.count() == 30
+        notes = SourceImport.objects.get(source=pollution_map.SOURCE).notes
+        assert notes['remaining'] == 0 and notes['complete'] is True
+        # Facility 1 was asked again as the canary, once.
+        assert self.facility_requests().count('10_SJV_SJU_1') == 2
+
+    def test_an_empty_canary_stops_the_run_with_the_streak_unmarked(self):
+        copies = self.add_copies(30)
+        self.later_bodies['10_SJV_SJU_1'] = EMPTY
+        with pytest.raises(CommandError, match='25 empty responses in a row'):
+            self.run_command()
+        assert not Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').exists()
+
+    def test_a_failing_canary_stops_the_run(self):
+        copies = self.add_copies(30)
+        self.later_bodies['10_SJV_SJU_1'] = BROKEN
+        with pytest.raises(CommandError, match='25 empty responses in a row'):
+            self.run_command()
+        assert not Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').exists()
+
+    def test_no_canary_available_stops_the_run(self):
+        # Nothing holds the report with PM2.5 yet: every facility answers empty.
+        for geoid in ('10_SJV_SJU_1', '15_MD_KER_2'):
+            self.bodies[geoid] = EMPTY
+        Facility.objects.update(pollution_map_report='')
+        EmissionsRecord.objects.update(pm25=None)
+        copies = self.add_copies(30)
+        with pytest.raises(CommandError, match='25 empty responses in a row'):
+            self.run_command()
+        assert not Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='').exists()
 
     def test_a_broken_empty_streak_marks_its_facilities(self):
         copies = self.add_copies(5)
