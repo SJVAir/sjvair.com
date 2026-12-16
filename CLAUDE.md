@@ -81,7 +81,8 @@ Import with `docker compose run --rm web python manage.py import_hpi --dry-run`,
 healthier, the opposite of CES.
 Catalog dataset `hpi` with 43 `hpi-*` entry types (ids are permanent). `camp/apps/hpi/fields.py` is the one place
 to change a field's label, texts, units or link. `GET /api/2.0/hpi/3.0/meta/` returns fields, groups, texts,
-attribution and scales keyed by entry type. `GET /api/2.0/hpi/3.0/values/?field=` returns that field for every
+attribution and scales keyed by entry type. Each meta field's `column` is the key of its value in a list or detail
+tract record; a field with `percentile: true` has its percentile at `<column>_p`. `GET /api/2.0/hpi/3.0/values/?field=` returns that field for every
 2020 tract, unpaginated. Meta also carries `texts.no_score_label` ("No HPI score") and a top-level `outline`
 scale (one level, the least healthy 25% of tracts, drawn as an outline) for the dashboard's Map. List, detail and values rows carry a `name` (from the Region's `namelsad` plus county;
 falls back to the tract name template).

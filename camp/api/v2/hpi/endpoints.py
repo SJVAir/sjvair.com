@@ -66,11 +66,16 @@ def _plain(value):
 
 
 class HPI3Meta(generics.Endpoint):
-    """Healthy Places Index 3.0 metadata: groups, fields, texts, attribution and scales."""
+    """Healthy Places Index 3.0 metadata: groups, fields, texts, attribution and scales.
+
+    Each field's `column` is the key of its value in a tract record from `3.0/` and `3.0/<tract>/`;
+    a field with `percentile: true` has its percentile at `<column>_p`.
+    """
 
     def get(self, request, *args, **kwargs):
         fields = {
             f.id: {
+                'column': f.model_field,
                 'role': f.role,
                 'group': f.group,
                 'format': f.format,
