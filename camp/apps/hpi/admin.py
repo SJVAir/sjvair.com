@@ -5,10 +5,29 @@ from camp.apps.hpi.models import HPI3
 from camp.utils.admin import ReadOnlyAdminMixin, admin_change_link
 
 
+class CensusYearFilter(admin.SimpleListFilter):
+    title = _('census year')
+    parameter_name = 'census_year'
+
+    def lookups(self, request, model_admin):
+        versions = (
+            model_admin.get_queryset(request)
+            .order_by('-boundary__version')
+            .values_list('boundary__version', flat=True)
+            .distinct()
+        )
+        return [(version, version) for version in versions]
+
+    def queryset(self, request, queryset):
+        if self.value():
+            return queryset.filter(boundary__version=self.value())
+        return queryset
+
+
 @admin.register(HPI3)
 class HPI3Admin(ReadOnlyAdminMixin, admin.ModelAdmin):
-    list_display = ['get_tract', 'census_year', 'hpi', 'hpi_p', 'hpi_quartile', 'least_healthy_25pct']
-    list_filter = ['boundary__version', 'hpi_quartile', 'least_healthy_25pct']
+    list_display = ['get_tract', 'get_census_year', 'hpi', 'get_hpi_p', 'hpi_quartile', 'least_healthy_25pct']
+    list_filter = [CensusYearFilter, 'hpi_quartile', 'least_healthy_25pct']
     list_select_related = ['boundary__region']
     search_fields = ['boundary__region__external_id', 'boundary__region__name']
     readonly_fields = ['tract', 'census_year', 'get_region']
@@ -16,6 +35,17 @@ class HPI3Admin(ReadOnlyAdminMixin, admin.ModelAdmin):
     @admin.display(description=_('Tract'), ordering='boundary__region__external_id')
     def get_tract(self, obj):
         return admin_change_link(obj.region, obj.tract)
+
+    @admin.display(description=_('Census Year'), ordering='boundary__version')
+    def get_census_year(self, obj):
+        return obj.census_year
+
+    @admin.display(description=_('HPI Percentile'), ordering='hpi_p')
+    def get_hpi_p(self, obj):
+        # Stored 0-1; shown as a 0-100 percentile, as people read it.
+        if obj.hpi_p is None:
+            return None
+        return f'{obj.hpi_p * 100:.1f}'
 
     @admin.display(description=_('Region'))
     def get_region(self, obj):
