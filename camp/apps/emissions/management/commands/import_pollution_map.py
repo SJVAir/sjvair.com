@@ -90,11 +90,12 @@ class Command(BaseCommand):
                 pollution_map.time.sleep(remaining)
         return pollution_map.time.monotonic()
 
-    def apply(self, facility, rows, report, first_year):
+    def apply(self, facility, rows, report, first_year, mark=True):
         """
-        Write one facility's values and mark it fetched. Returns (records set,
-        unmatched years, PM mismatches, kept). An empty response (header only)
-        never nulls values the facility already has: `kept` is True then.
+        Write one facility's values and, unless `mark` is False, mark it fetched.
+        Returns (records set, unmatched years, PM mismatches, kept). An empty
+        response (header only) never nulls values the facility already has:
+        `kept` is True then.
         """
         mine = {}
         for row in rows:
@@ -125,8 +126,9 @@ class Command(BaseCommand):
         with transaction.atomic():
             if not kept:
                 EmissionsRecord.objects.bulk_update(records, ['pm25', *SCORE_COLUMNS])
-            facility.pollution_map_report = report
-            facility.save(update_fields=['pollution_map_report'])
+            if mark:
+                facility.pollution_map_report = report
+                facility.save(update_fields=['pollution_map_report'])
         return set_count, unmatched, mismatches, kept
 
     def handle(self, *args, **options):
@@ -156,6 +158,9 @@ class Command(BaseCommand):
             'unmatched_years': 0, 'pm_mismatch': 0, 'kept': 0,
         }
         streak = empty_streak = probe_failures = 0
+        # Facilities CARB answered with a header only, marked fetched once a real response ends the streak:
+        # if the streak stops the run instead, they stay unmarked and a rerun fetches them again.
+        pending = []
         first_failed = None
         last_start = None
         try:
@@ -167,7 +172,7 @@ class Command(BaseCommand):
                 last_start = self.wait(pause, last_start)
                 try:
                     rows = pollution_map.fetch_facility(geoid, report)
-                    set_count, unmatched, mismatches, kept = self.apply(facility, rows, report, first_year)
+                    set_count, unmatched, mismatches, kept = self.apply(facility, rows, report, first_year, mark=bool(rows))
                 except pollution_map.ReportError as error:
                     counts['failed'] += 1
                     streak += 1
@@ -191,8 +196,10 @@ class Command(BaseCommand):
                     if not rows:
                         counts['not_found'] += 1
                         empty_streak += 1
+                        pending.append(facility.pk)
                     else:
                         empty_streak = 0
+                        self.mark_pending(pending, report)
                     counts['kept'] += kept
                     counts['records_set'] += set_count
                     counts['unmatched_years'] += unmatched
@@ -201,6 +208,7 @@ class Command(BaseCommand):
                     raise CommandError(f'{streak} failures in a row; re-run to resume')
                 if empty_streak >= MAX_CONSECUTIVE_EMPTY:
                     raise CommandError(f'{empty_streak} empty responses in a row; CARB may be failing quietly. Re-run to resume')
+            self.mark_pending(pending, report)
             if probe_failures and not counts['fetched'] and not Facility.objects.filter(pollution_map_report=report).exists():
                 raise self.bad_report(report, first_failed, probe_failures)
         except BaseException:
@@ -243,6 +251,13 @@ class Command(BaseCommand):
             for name, (rho, n) in figures.items():
                 parts.append(f'{name} {"n/a" if rho is None else f"{rho:.2f}"} over {n:,}')
             self.stdout.write(f'{year} rank agreement with CARB: {", ".join(parts)}')
+
+    @staticmethod
+    def mark_pending(pending, report):
+        """The streak of empty responses is over: those facilities are fetched."""
+        if pending:
+            Facility.objects.filter(pk__in=pending).update(pollution_map_report=report)
+            pending.clear()
 
     @staticmethod
     def bad_report(report, geoid, failures):

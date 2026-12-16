@@ -563,3 +563,38 @@ class ImportCommandTests(TestCase):
         with pytest.raises(CommandError, match='25 empty responses in a row'):
             self.run_command()
         assert not SourceImport.objects.filter(source=pollution_map.SOURCE).exists()
+
+    def add_copies(self, count):
+        plant = Facility.objects.get(pk=1)
+        return [
+            Facility.objects.create(
+                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
+                metadata_year=2024, point=plant.point,
+            ) for facid in range(100, 100 + count)
+        ]
+
+    def test_a_stopped_empty_streak_leaves_its_facilities_unmarked(self):
+        copies = self.add_copies(30)
+        with pytest.raises(CommandError, match='25 empty responses in a row'):
+            self.run_command()
+        marked = Facility.objects.filter(pk__in=[copy.pk for copy in copies]).exclude(pollution_map_report='')
+        assert not marked.exists()
+        # Facility 2's empty answer was followed by a real one (3), so it is marked.
+        assert Facility.objects.get(pk=2).pollution_map_report != ''
+        self.requests.clear()
+        with pytest.raises(CommandError):
+            self.run_command()
+        assert self.facility_requests()[0] == '10_SJV_SJU_100'
+
+    def test_a_broken_empty_streak_marks_its_facilities(self):
+        copies = self.add_copies(5)
+        last = copies[-1]
+        geoid = f'10_SJV_SJU_{last.facid}'
+        self.bodies[geoid] = make_body([make_row(10, 'SJV', 'SJU', last.facid, 2024, 1.0, .9)])
+        self.run_command()
+        assert not Facility.objects.filter(pollution_map_report='').exists()
+
+    def test_empty_responses_at_the_end_of_a_finished_run_are_marked(self):
+        self.bodies['15_MD_KER_2'] = EMPTY
+        self.run_command()
+        assert Facility.objects.get(pk=3).pollution_map_report == 'a24_cei_facems_geoid'
