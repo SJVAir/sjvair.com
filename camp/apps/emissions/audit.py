@@ -154,6 +154,18 @@ def pollution_map():
         failed = _failed_geoids(stamp.notes if stamp else None)
         if failed:
             notes.append(f'failed on the last run: {", ".join(map(str, failed))}')
+        # A complete run tolerates a few facilities that fail for good; they stay unmarked, with nothing left to do.
+        full = SourceImport.objects.filter(
+            source=pollution_map_importer.SOURCE, version=report, notes__complete=True,
+        ).first()
+        if full is not None:
+            tolerated = set(_failed_geoids(full.notes))
+            unmarked = [
+                pollution_map_importer.geoid(facility)
+                for facility in fetchable.exclude(pollution_map_report=report).select_related('air_district')
+            ]
+            if all(geoid in tolerated for geoid in unmarked):
+                return Step(command, OK, found, notes=[f'{len(unmarked):,} facilities fail for good at CARB: {", ".join(sorted(unmarked))}'])
         return Step(command, PARTIAL, found, fix, notes=notes)
     # Every facility holds the report, but only a full run (not --limit chunks or --facility) makes PM2.5 the default.
     if not SourceImport.objects.filter(source=pollution_map_importer.SOURCE, version=report, notes__complete=True).exists():

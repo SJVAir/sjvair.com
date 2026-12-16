@@ -59,6 +59,31 @@ class AuditTests(TestCase):
         step = self.steps()['import_pollution_map']
         assert step.status == audit.PARTIAL and not any('failed on the last run' in note for note in step.notes)
 
+    def test_pollution_map_ok_when_a_complete_run_only_left_facilities_that_fail_for_good(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.update(pollution_map_report=report)
+        Facility.objects.filter(pk=2).update(pollution_map_report='')
+        geoid = pollution_map.geoid(Facility.objects.get(pk=2))
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True, 'failed': [geoid]})
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.OK and any(geoid in note for note in step.notes)
+
+    def test_pollution_map_partial_when_an_unmarked_facility_is_not_one_that_failed(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.update(pollution_map_report=report)
+        Facility.objects.filter(pk__in=[2, 3]).update(pollution_map_report='')
+        geoid = pollution_map.geoid(Facility.objects.get(pk=2))
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True, 'failed': [geoid]})
+        assert self.steps()['import_pollution_map'].status == audit.PARTIAL
+
+    def test_pollution_map_partial_when_no_complete_run_covers_the_failures(self):
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.update(pollution_map_report=report)
+        Facility.objects.filter(pk=2).update(pollution_map_report='')
+        geoid = pollution_map.geoid(Facility.objects.get(pk=2))
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': False, 'failed': [geoid]})
+        assert self.steps()['import_pollution_map'].status == audit.PARTIAL
+
     def test_pollution_map_missing_without_any_fetch(self):
         step = self.steps()['import_pollution_map']
         assert step.status == audit.MISSING and '0/3 facilities fetched for no release' in step.found
