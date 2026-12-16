@@ -8,6 +8,7 @@ from django.db import DatabaseError, transaction
 from django.db.models import Max, Min, Q
 
 from camp.apps.emissions import stats
+from camp.apps.emissions.audit import _failed_geoids
 from camp.apps.emissions.importers import pollution_map
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport
 
@@ -73,7 +74,13 @@ class Command(BaseCommand):
             raise CommandError(f'{report} is older than {newest}, which is already stored; fetching it would overwrite newer values.')
         return report
 
-    def facilities(self, report, options):
+    @staticmethod
+    def previously_failed(report):
+        """The geoids the latest import for this release listed as failed (a stamp from an earlier build may hold no list)."""
+        stamp = SourceImport.objects.filter(source=pollution_map.SOURCE, version=report).order_by('-pk').first()
+        return set(_failed_geoids(stamp.notes if stamp else None))
+
+    def facilities(self, report, options, previously_failed=()):
         queryset = Facility.objects.select_related('air_district').order_by('pk')
         if options['limit'] is not None and options['limit'] < 0:
             raise CommandError('--limit must be 0 or more')
@@ -86,6 +93,11 @@ class Command(BaseCommand):
                 raise CommandError(f'Unknown facility: {", ".join(unknown)}')
         elif not options['refresh']:
             queryset = queryset.exclude(pollution_map_report=report)
+            if previously_failed:
+                # A rerun reaches the facilities that failed for good last time after the unfetched ones, so a
+                # long run of known failures can't starve them (everything else keeps its pk order).
+                ordered = sorted(queryset, key=lambda facility: pollution_map.geoid(facility) in previously_failed)
+                return ordered if options['limit'] is None else ordered[:options['limit']]
         if options['limit'] is not None:
             queryset = queryset[:options['limit']]
         return queryset
@@ -156,7 +168,8 @@ class Command(BaseCommand):
     def crawl(self, options):
         pause = options['pause']
         report = self.find_report(options)
-        queryset = self.facilities(report, options)
+        previously_failed = self.previously_failed(report)
+        queryset = self.facilities(report, options, previously_failed)
         first_year = EmissionsRecord.objects.aggregate(first=Min('year'))['first']
         # Only a run over every facility can publish PM2.5 as the default: not --limit, not --facility.
         full_run = options['limit'] is None and not options['facility']
@@ -187,9 +200,12 @@ class Command(BaseCommand):
                     set_count, unmatched, mismatches, kept = self.apply(facility, rows, report, first_year, mark=bool(rows))
                 except pollution_map.ReportError as error:
                     counts['failures'] += 1
-                    no_success += 1
                     streak = 0
-                    hard_streak += 1
+                    # Facilities that already failed last run are expected to fail again: they are
+                    # listed, but they say nothing about whether the report is bad.
+                    if geoid not in previously_failed:
+                        no_success += 1
+                        hard_streak += 1
                     failed.append(facility)
                     self.stderr.write(f'{geoid}: {error}')
                     if not counts['fetched'] and not Facility.objects.filter(pollution_map_report=report).exists():
@@ -199,18 +215,21 @@ class Command(BaseCommand):
                             raise self.bad_report(report, first_failed, probe_failures)
                 except pollution_map.FetchError as error:
                     counts['failures'] += 1
-                    no_success += 1
+                    if geoid not in previously_failed:
+                        no_success += 1
                     self.stderr.write(str(error))
                     if error.permanent:
                         streak = 0
-                        hard_streak += 1
+                        if geoid not in previously_failed:
+                            hard_streak += 1
                         failed.append(facility)
                     else:
                         streak += 1
                         hard_streak = 0
                 except APPLY_ERRORS as error:
                     counts['failures'] += 1
-                    no_success += 1
+                    if geoid not in previously_failed:
+                        no_success += 1
                     streak += 1
                     hard_streak = 0
                     self.stderr.write(f'{geoid}: {error!r}')

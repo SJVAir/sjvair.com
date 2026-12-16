@@ -658,6 +658,42 @@ class ImportCommandTests(TestCase):
         with pytest.raises(CommandError, match='25 empty responses in a row'):
             self.run_command()
 
+    def previously_failed_copies(self, count, fresh):
+        """`count` copies a stamped earlier run failed on (404 or an unreadable body), then `fresh` unfetched ones."""
+        report = 'a24_cei_facems_geoid'
+        Facility.objects.filter(pk__in=[1, 2, 3]).update(pollution_map_report=report)
+        copies = self.add_copies(count + fresh)
+        known, unfetched = copies[:count], copies[count:]
+        for index, facility in enumerate(known):
+            geoid = pollution_map.geoid(facility)
+            if index % 2:
+                self.bodies[geoid] = BROKEN
+            else:
+                self.statuses[geoid] = 404
+        for facility in unfetched:
+            self.bodies[pollution_map.geoid(facility)] = make_body([make_row(10, 'SJV', 'SJU', facility.facid, 2024, 1.0, .9)])
+        SourceImport.objects.create(
+            source=pollution_map.SOURCE, version=report, notes={'failed': [pollution_map.geoid(facility) for facility in known]},
+        )
+        return known, unfetched
+
+    def test_a_rerun_fetches_unfetched_facilities_before_the_ones_that_failed_last_time(self):
+        known, unfetched = self.previously_failed_copies(26, 4)
+        self.run_command()
+        order = self.facility_requests()
+        assert order[:4] == [pollution_map.geoid(facility) for facility in unfetched]
+        assert not Facility.objects.filter(pk__in=[facility.pk for facility in unfetched], pollution_map_report='').exists()
+        notes = SourceImport.objects.filter(source=pollution_map.SOURCE).latest('pk').notes
+        assert len(notes['failed']) == 26 and notes['complete'] is False and notes['canary']
+
+    def test_new_failures_still_stop_a_run_when_the_last_stamp_listed_others(self):
+        report = 'a24_cei_facems_geoid'
+        SourceImport.objects.create(source=pollution_map.SOURCE, version=report, notes={'failed': ['99_X_Y_1']})
+        for facility in self.add_copies(MAX_CONSECUTIVE_HARD_FAILURES):
+            self.statuses[pollution_map.geoid(facility)] = 404
+        with pytest.raises(CommandError, match='could not be read'):
+            self.run_command()
+
     def test_a_broken_empty_streak_marks_its_facilities(self):
         copies = self.add_copies(5)
         last = copies[-1]
