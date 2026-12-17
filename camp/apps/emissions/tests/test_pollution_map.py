@@ -156,6 +156,91 @@ class ClientTests(TestCase):
         assert pollution_map.rank_agreement({1: 1, 2: 2, 3: 3, 4: 4}, {1: 1, 2: 2, 3: 3, 4: None}) == (1.0, 3)
         assert pollution_map.rank_agreement({1: 1, 2: 1, 3: 1}, {1: 1, 2: 2, 3: 3})[0] is None
 
+FACEMSALL_HEADER = '"YEAR","FAC_ID","GEOID","PM","PM2_5","CANC_SCORE","CHRON_SCORE","ACUTE_SCORE"\n'
+OILGAS_HEADER = '"FAC_ID","YEAR","CO","AB","DIS","FACID","PMT","PM2_5T","CANC_SCORE","CHRON_SCORE","ACUTE_SCORE"\n'
+BULK_INDEX = (
+    '<html><script>\n'
+    "var a = './data/a24_facemsall2026_06_01a.txt';\n"
+    "var b = './data/a24_facemsone_oilgastable.txt';\n"
+    '</script>\n'
+)
+FACEMSALL_URL = pollution_map.MAP_URL + 'data/a24_facemsall2026_06_01a.txt'
+OILGAS_URL = pollution_map.MAP_URL + 'data/a24_facemsone_oilgastable.txt'
+
+
+class BulkClientTests(TestCase):
+    report = 'a24_cei_facems_geoid'
+
+    def test_discover_bulk_files_picks_newest_for_the_release(self):
+        html = (
+            "./data/a23_facemsall2025_11_18a.txt\n./data/a24_facemsall2026_01_02a.txt\n"
+            "./data/a24_facemsall2026_06_01a.txt\n// ./data/a24_facemsall2026_09_09a.txt\n"
+            "./data/a24_facemsone_oilgastable.txt\n./data/a23_facemsone_oilgastable.txt\n"
+        )
+        assert pollution_map.discover_bulk_files(html, self.report) == (
+            pollution_map.MAP_URL + 'data/a24_facemsall2026_06_01a.txt',
+            pollution_map.MAP_URL + 'data/a24_facemsone_oilgastable.txt',
+        )
+
+    def test_discover_bulk_files_missing_is_none(self):
+        assert pollution_map.discover_bulk_files('<html></html>', self.report) == (None, None)
+
+    def test_parse_bulk_facemsall(self):
+        text = (
+            FACEMSALL_HEADER
+            + '"2024","1","2024_15_SJV_SJU_2076","20.1","16.798","1.5","",""\n'
+            + '"2024","2","2024_54_SJV_SJU_","1","1","","",""\n'
+        )
+        rows = pollution_map.parse_bulk(text, 'facemsall')
+        assert len(rows) == 1
+        row = rows[0]
+        assert row['GEOID'] == '15_SJV_SJU_2076'
+        assert row['YEAR'] == 2024
+        assert row['PMT'] == Decimal('20.1')
+        assert row['PM2_5T'] == Decimal('16.798')
+        assert row['CHRON_SCORE'] is None
+
+    def test_parse_bulk_oilgas(self):
+        text = OILGAS_HEADER + '"104012",2024,15,"SJV","SJU",1547,40.0,32.931,,,\n'
+        row = pollution_map.parse_bulk(text, 'oilgas')[0]
+        assert row['GEOID'] == '15_SJV_SJU_1547'
+        assert row['PM2_5T'] == Decimal('32.931')
+
+    def test_parse_bulk_missing_column_is_a_report_error(self):
+        with pytest.raises(pollution_map.ReportError):
+            pollution_map.parse_bulk('"YEAR","GEOID"\n"2024","2024_1_A_B_2"\n', 'facemsall')
+
+    def test_parse_bulk_bad_number_is_a_report_error(self):
+        text = FACEMSALL_HEADER + '"2024","1","2024_15_SJV_SJU_2076","20.1","abc","","",""\n'
+        with pytest.raises(pollution_map.ReportError):
+            pollution_map.parse_bulk(text, 'facemsall')
+
+    def serve(self, page, facemsall, oilgas):
+        def fake(url, headers=None, timeout=None):
+            if url == pollution_map.MAP_URL:
+                return MagicMock(status_code=200, text=page, headers={})
+            body = facemsall if 'facemsall' in url else oilgas
+            return MagicMock(status_code=200, content=body.encode(), text=body, headers={})
+        return patch.object(pollution_map.requests, 'get', side_effect=fake)
+
+    def test_fetch_bulk_indexes_both_files_facemsall_first(self):
+        facemsall = FACEMSALL_HEADER + '"2024","1","2024_15_SJV_SJU_1547","40","30","","",""\n'
+        oilgas = OILGAS_HEADER + '"104012",2024,15,"SJV","SJU",1547,40.0,32.931,,,\n'
+        with self.serve(BULK_INDEX, facemsall, oilgas):
+            rows = pollution_map.fetch_bulk(self.report)[('15_SJV_SJU_1547', 2024)]
+        assert len(rows) == 2
+        assert rows[0]['PM2_5T'] == Decimal('30')
+
+    def test_fetch_bulk_missing_file_is_a_fetch_error(self):
+        page = "./data/a24_facemsall2026_06_01a.txt\n"
+        with self.serve(page, FACEMSALL_HEADER, OILGAS_HEADER):
+            with pytest.raises(pollution_map.FetchError):
+                pollution_map.fetch_bulk(self.report)
+
+    def test_done_marks_include_bulk(self):
+        assert pollution_map.bulk_mark(self.report) in pollution_map.done_marks(self.report)
+        assert pollution_map.mark_report('bulk:' + self.report) == self.report
+
 
 COLUMNS = json.loads(HEADER)
 
