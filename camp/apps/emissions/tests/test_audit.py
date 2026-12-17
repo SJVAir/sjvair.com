@@ -52,7 +52,7 @@ class AuditTests(TestCase):
         # A later partial run doesn't undo it.
         SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': False})
         step = self.steps()['import_pollution_map']
-        assert step.status == audit.OK and '3/3 facilities fetched for a24_cei_facems_geoid (3 with rows, 0 empty), 0 failed' in step.found
+        assert step.status == audit.OK and '3/3 facilities fetched for a24_cei_facems_geoid (3 with rows, 0 from bulk files, 0 empty), 0 failed' in step.found
 
     def test_pollution_map_ok_with_a_few_failed_facilities_listed(self):
         report = 'a24_cei_facems_geoid'
@@ -89,6 +89,30 @@ class AuditTests(TestCase):
         assert any('--refresh' in note and 'empty' in note for note in step.notes)
         with patch.object(audit, 'EMPTY_WARN_SHARE', 0.5):
             assert self.steps()['import_pollution_map'].status == audit.OK
+
+    def test_pollution_map_counts_bulk_marks(self):
+        report = 'a24_cei_facems_geoid'
+        plant = Facility.objects.get(pk=1)
+        for facid in range(100, 110):
+            Facility.objects.create(
+                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
+                metadata_year=2024, point=plant.point,
+            )
+        total = Facility.objects.count()
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True})
+
+        def mark(bulk, empty):
+            ids = list(Facility.objects.order_by('pk').values_list('pk', flat=True))
+            Facility.objects.update(pollution_map_report=report)
+            Facility.objects.filter(pk__in=ids[:bulk]).update(pollution_map_report=f'bulk:{report}')
+            Facility.objects.filter(pk__in=ids[bulk:bulk + empty]).update(pollution_map_report=f'empty:{report}')
+
+        mark(bulk=6, empty=0)
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.OK
+        assert f'({total - 6} with rows, 6 from bulk files, 0 empty)' in step.found
+        mark(bulk=0, empty=total - 1)
+        assert self.steps()['import_pollution_map'].status == audit.NEEDED
 
     def test_pollution_map_ignores_old_stamp_notes(self):
         report = 'a24_cei_facems_geoid'
