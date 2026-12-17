@@ -869,7 +869,7 @@ class ImportCommandTests(TestCase):
         record = EmissionsRecord.objects.get(facility_id=2, year=2024)
         assert record.pm25 == Decimal('16.798') and record.carb_cancer_score == 1.5
         assert Facility.objects.get(pk=2).pollution_map_report == 'bulk:' + REPORT
-        assert '1 empty facilities checked, 1 filled from the bulk files (1 years)' in out
+        assert '1 facilities checked, 1 filled from the bulk files (1 years)' in out
 
     def test_bulk_picks_the_candidate_matching_our_pm(self):
         self.give_pm()
@@ -956,6 +956,45 @@ class ImportCommandTests(TestCase):
         self.run_command(facility=[sqid])
         assert Facility.objects.get(pk=2).pollution_map_report == 'bulk:' + REPORT
         assert EmissionsRecord.objects.get(facility_id=2, year=2024).pm25 == Decimal('16.0')
+
+    def test_a_failure_partway_through_the_bulk_step_stamps_what_was_filled(self):
+        self.give_pm()
+        self.run_command()
+        copy = self.add_copies(1)[0]
+        record = EmissionsRecord.objects.get(facility_id=2, year=2024)
+        record.pk = None
+        record.facility = copy
+        record.save()
+        Facility.objects.filter(pk=copy.pk).update(pollution_map_report='empty:' + REPORT)
+        self.set_bulk(facemsall=[
+            ('15_SJV_SJU_2', 2024, '20.1', '16.798'), (pollution_map.geoid(copy), 2024, '20.1', '16.798'),
+        ])
+        real = EmissionsRecord.objects.bulk_update
+        calls = []
+
+        def flaky(*args, **kwargs):
+            calls.append(1)
+            if len(calls) > 1:
+                raise DatabaseError('boom')
+            return real(*args, **kwargs)
+
+        with patch.object(EmissionsRecord.objects, 'bulk_update', side_effect=flaky):
+            self.run_command()
+        assert 'Bulk files skipped' in self.err.getvalue()
+        assert SourceImport.objects.latest('pk').notes['bulk_filled'] == 1
+        assert Facility.objects.get(pk=2).pollution_map_report == 'bulk:' + REPORT
+
+    def test_the_no_data_stop_leaves_bulk_facilities_marked_bulk(self):
+        self.run_command()
+        self.add_copies(30)
+        originals = list(Facility.objects.filter(pk__lte=3))
+        for key in self.bodies:
+            self.bodies[key] = EMPTY
+        EmissionsRecord.objects.filter(facility__in=originals).update(pm25=Decimal('16.0'))
+        Facility.objects.filter(pk__in=[f.pk for f in originals]).update(pollution_map_report='bulk:' + REPORT)
+        with pytest.raises(CommandError, match='gave no data'):
+            self.run_command(refresh=True)
+        assert set(Facility.objects.filter(pk__in=[f.pk for f in originals]).values_list('pollution_map_report', flat=True)) == {'bulk:' + REPORT}
 
     def test_bulk_clears_the_caches_when_it_fills(self):
         self.give_pm()

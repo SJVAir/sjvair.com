@@ -87,6 +87,7 @@ class AuditTests(TestCase):
         step = self.steps()['import_pollution_map']
         assert step.status == audit.NEEDED and step.fix == 'python manage.py import_pollution_map --bulk'
         assert any("fill them from CARB's bulk files first" in note and '33% of the answers were empty (over 5%)' in note for note in step.notes)
+        assert any('if that fills nothing, check a few at CARB and rerun with --refresh' in note for note in step.notes)
         with patch.object(audit, 'EMPTY_WARN_SHARE', 0.5):
             assert self.steps()['import_pollution_map'].status == audit.OK
 

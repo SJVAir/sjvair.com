@@ -161,7 +161,7 @@ class Command(BaseCommand):
         failures (FetchError, ReportError) propagate.
         """
         index = pollution_map.fetch_bulk(report)
-        result = {'considered': 0, 'filled': 0, 'years': 0, 'no_match': 0}
+        result = self.bulk_progress = {'considered': 0, 'filled': 0, 'years': 0, 'no_match': 0}
         marks = [pollution_map.empty_mark(report), pollution_map.bulk_mark(report)]
         queryset = pollution_map.fetchable(Facility.objects).filter(pollution_map_report__in=marks)
         try:
@@ -196,7 +196,7 @@ class Command(BaseCommand):
 
     def bulk_summary(self, report, result):
         return (
-            f'{report}: {result["considered"]:,} empty facilities checked, '
+            f'{report}: {result["considered"]:,} facilities checked, '
             f'{result["filled"]:,} filled from the bulk files ({result["years"]:,} years), '
             f'{result["no_match"]:,} years with no matching PM total'
         )
@@ -299,7 +299,9 @@ class Command(BaseCommand):
                         # Empty twice (failed before, empty now) is confirmed: it counts toward nothing.
                         if not facility.prior_failed:
                             no_data += 1
-                            streak_empties.append(facility)
+                            # A kept bulk fill isn't an empty to retry: the stop must not turn it into a failure.
+                            if facility.pollution_map_report != pollution_map.bulk_mark(report):
+                                streak_empties.append(facility)
                 if no_data >= MAX_CONSECUTIVE_NO_DATA:
                     # The empties of this streak may be CARB failing in disguise: retry them next run.
                     for empty_facility in streak_empties:
@@ -319,6 +321,7 @@ class Command(BaseCommand):
                 f'stopped retrying them with {untried:,} untried. Re-run to try others.'
             )
         bulk_result = None
+        self.bulk_progress = None
         if full_run:
             try:
                 try:
@@ -351,9 +354,9 @@ class Command(BaseCommand):
             source=pollution_map.SOURCE, version=report,
             notes={**counts, 'report': report, 'remaining': remaining, 'failed_geoids': failed_geoids,
                    'complete': complete, 'last_year': last_year, 'agreement': agreement,
-                   'bulk_filled': bulk_result['filled'] if bulk_result else 0},
+                   'bulk_filled': (bulk_result or self.bulk_progress or {}).get('filled', 0)},
         )
-        if counts['fetched'] or complete or (bulk_result and bulk_result['filled']):
+        if counts['fetched'] or complete or (bulk_result or self.bulk_progress or {}).get('filled'):
             stats.clear_caches()
 
         self.stdout.write(
