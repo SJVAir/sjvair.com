@@ -207,6 +207,8 @@ def parse_bulk(text, kind):
         raise ReportError(f'{kind}: missing columns: {sorted(missing)}')
     rows = []
     for raw in reader:
+        if any(raw.get(column) is None for column in required):
+            raise ReportError(f'{kind}: a row is shorter than the header')
         try:
             year = int(raw['YEAR'])
         except (TypeError, ValueError) as error:
@@ -233,7 +235,7 @@ def _decode(content):
     try:
         return content.decode('utf-8')
     except UnicodeDecodeError:
-        return content.decode('cp1252')
+        return content.decode('cp1252', errors='replace')
 
 
 def fetch_bulk(report):

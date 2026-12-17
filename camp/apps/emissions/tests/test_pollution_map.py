@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import DatabaseError
 from django.test import TestCase
 
 import pytest
@@ -212,6 +213,13 @@ class BulkClientTests(TestCase):
     def test_parse_bulk_missing_column_is_a_report_error(self):
         with pytest.raises(pollution_map.ReportError):
             pollution_map.parse_bulk('"YEAR","GEOID"\n"2024","2024_1_A_B_2"\n', 'facemsall')
+
+    def test_parse_bulk_short_row_is_a_report_error(self):
+        with pytest.raises(pollution_map.ReportError):
+            pollution_map.parse_bulk(FACEMSALL_HEADER + '"2024","1"\n', 'facemsall')
+
+    def test_decode_never_raises_on_undefined_cp1252_bytes(self):
+        assert pollution_map._decode(b'a\x81b') is not None
 
     def test_parse_bulk_bad_number_is_a_report_error(self):
         text = FACEMSALL_HEADER + '"2024","1","2024_15_SJV_SJU_2076","20.1","abc","","",""\n'
@@ -861,7 +869,7 @@ class ImportCommandTests(TestCase):
         record = EmissionsRecord.objects.get(facility_id=2, year=2024)
         assert record.pm25 == Decimal('16.798') and record.carb_cancer_score == 1.5
         assert Facility.objects.get(pk=2).pollution_map_report == 'bulk:' + REPORT
-        assert '1 facilities filled from the bulk files' in out
+        assert '1 empty facilities checked, 1 filled from the bulk files (1 years)' in out
 
     def test_bulk_picks_the_candidate_matching_our_pm(self):
         self.give_pm()
@@ -919,6 +927,43 @@ class ImportCommandTests(TestCase):
         self.run_command()
         assert SourceImport.objects.latest('pk').notes['bulk_filled'] == 0
         assert 'Bulk files skipped' in self.err.getvalue()
+
+    def test_full_crawl_survives_a_malformed_bulk_row(self):
+        self.give_pm()
+        self.bulk_bodies['facemsall'] = FACEMSALL_HEADER + '"2024","1"\n'
+        self.run_command()
+        assert SourceImport.objects.latest('pk').notes['bulk_filled'] == 0
+        assert 'Bulk files skipped' in self.err.getvalue()
+
+    def test_full_crawl_survives_a_database_error_in_the_bulk_step(self):
+        with patch('camp.apps.emissions.management.commands.import_pollution_map.Command.fill_from_bulk', side_effect=DatabaseError('boom')):
+            self.run_command()
+        assert SourceImport.objects.latest('pk').notes['bulk_filled'] == 0
+        assert 'Bulk files skipped' in self.err.getvalue()
+
+    def test_a_stop_during_the_bulk_step_clears_the_caches(self):
+        with patch('camp.apps.emissions.management.commands.import_pollution_map.Command.fill_from_bulk', side_effect=SystemExit(143)):
+            with patch.object(stats, 'clear_caches') as clear:
+                with pytest.raises(SystemExit):
+                    self.run_command()
+        assert clear.called
+
+    def test_refetching_a_bulk_facility_that_answers_empty_keeps_its_mark_and_values(self):
+        self.give_pm()
+        EmissionsRecord.objects.filter(facility_id=2, year=2024).update(pm25=Decimal('16.0'))
+        Facility.objects.filter(pk=2).update(pollution_map_report='bulk:' + REPORT)
+        sqid = Facility.objects.get(pk=2).sqid
+        self.run_command(facility=[sqid])
+        assert Facility.objects.get(pk=2).pollution_map_report == 'bulk:' + REPORT
+        assert EmissionsRecord.objects.get(facility_id=2, year=2024).pm25 == Decimal('16.0')
+
+    def test_bulk_clears_the_caches_when_it_fills(self):
+        self.give_pm()
+        self.run_command()
+        self.set_bulk(facemsall=[('15_SJV_SJU_2', 2024, '20.1', '16.798')])
+        with patch.object(stats, 'clear_caches') as clear:
+            self.run_command(bulk=True)
+        assert clear.called
 
     def test_limited_crawl_does_not_run_the_bulk_step(self):
         self.run_command(limit=1)

@@ -85,8 +85,8 @@ class AuditTests(TestCase):
         Facility.objects.filter(pk=2).update(pollution_map_report=f'empty:{report}')
         SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True})
         step = self.steps()['import_pollution_map']
-        assert step.status == audit.NEEDED and step.fix == 'python manage.py import_pollution_map --refresh'
-        assert any('--refresh' in note and 'empty' in note for note in step.notes)
+        assert step.status == audit.NEEDED and step.fix == 'python manage.py import_pollution_map --bulk'
+        assert any("fill them from CARB's bulk files first" in note and '33% of the answers were empty (over 5%)' in note for note in step.notes)
         with patch.object(audit, 'EMPTY_WARN_SHARE', 0.5):
             assert self.steps()['import_pollution_map'].status == audit.OK
 
@@ -113,6 +113,32 @@ class AuditTests(TestCase):
         assert f'({total - 6} with rows, 6 from bulk files, 0 empty)' in step.found
         mark(bulk=0, empty=total - 1)
         assert self.steps()['import_pollution_map'].status == audit.NEEDED
+
+    def pollution_map_population(self, copies):
+        report = 'a24_cei_facems_geoid'
+        plant = Facility.objects.get(pk=1)
+        for facid in range(100, 100 + copies):
+            Facility.objects.create(
+                name=f'COPY {facid}', county_code=10, air_district=plant.air_district, facid=facid,
+                metadata_year=2024, point=plant.point,
+            )
+        SourceImport.objects.create(source='pollution-map', version=report, notes={'report': report, 'complete': True})
+        ids = list(Facility.objects.order_by('pk').values_list('pk', flat=True))
+        Facility.objects.update(pollution_map_report=report)
+        return report, ids
+
+    def test_pollution_map_bulk_counts_in_the_share_denominator_only(self):
+        report, ids = self.pollution_map_population(18)
+        assert len(ids) == 21
+        Facility.objects.filter(pk__in=ids[:6]).update(pollution_map_report=f'bulk:{report}')
+        Facility.objects.filter(pk=ids[6]).update(pollution_map_report=f'empty:{report}')
+        # 1 empty of 21 fetched is 4.8%; with bulk out of the denominator it would be 1 of 15, 6.7%.
+        assert self.steps()['import_pollution_map'].status == audit.OK
+        Facility.objects.filter(pk__in=ids[6:8]).update(pollution_map_report=f'empty:{report}')
+        # 2 of 21 is 9.5%; bulk marks exist, so the fix is a refetch, not --bulk.
+        step = self.steps()['import_pollution_map']
+        assert step.status == audit.NEEDED and step.fix == 'python manage.py import_pollution_map --refresh'
+        assert any('--refresh' in note and '10% of the answers were empty (over 5%)' in note for note in step.notes)
 
     def test_pollution_map_ignores_old_stamp_notes(self):
         report = 'a24_cei_facems_geoid'

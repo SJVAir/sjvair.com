@@ -191,10 +191,11 @@ def pollution_map():
             notes.append('no full run has finished for this release; run the bare command (no --limit or --facility)')
         return Step(command, PARTIAL, found, fix, notes=notes)
     if empty / fetched > EMPTY_WARN_SHARE:
-        notes.insert(0, (
-            f'{empty / fetched:.0%} of the answers were empty (over {EMPTY_WARN_SHARE:.0%}): CARB may have answered '
-            f'empty in error; check a few at CARB and rerun with --refresh'
-        ))
+        share = f'{empty / fetched:.0%} of the answers were empty (over {EMPTY_WARN_SHARE:.0%})'
+        if not bulk:
+            notes.insert(0, f"{share}; fill them from CARB's bulk files first")
+            return Step(command, NEEDED, found, 'python manage.py import_pollution_map --bulk', notes=notes)
+        notes.insert(0, f'{share}: CARB may have answered empty in error; check a few at CARB and rerun with --refresh')
         return Step(command, NEEDED, found, 'python manage.py import_pollution_map --refresh', notes=notes)
     return Step(command, OK, found, notes=notes)
 

@@ -140,50 +140,64 @@ class Command(BaseCommand):
                     if not pm_matches(record.pm, Decimal(str(total))):
                         mismatches += 1
         unmatched = sum(1 for year in mine if year not in record_years and first_year is not None and year >= first_year)
+        if rows:
+            new_mark = report
+        elif kept and facility.pollution_map_report == pollution_map.bulk_mark(report):
+            # An empty answer doesn't undo a bulk fill: the values are still CARB's, from the bulk files.
+            new_mark = pollution_map.bulk_mark(report)
+        else:
+            new_mark = pollution_map.empty_mark(report)
         with transaction.atomic():
             if not kept:
                 EmissionsRecord.objects.bulk_update(records, ['pm25', *SCORE_COLUMNS])
-            self.mark(facility, report if rows else pollution_map.empty_mark(report))
+            self.mark(facility, new_mark)
         return set_count, unmatched, mismatches, kept
 
     def fill_from_bulk(self, report):
         """
         Fill the facilities marked `empty:report` or `bulk:report` from the map's two bulk files, using a year's
         row only where its PM total matches our CEIDARS PM. Returns {'filled': facilities marked bulk,
-        'years': years written, 'no_match': years with candidates but none matching}. Download or parse
+        'years': years written, 'considered': facilities checked, 'no_match': years with candidates but none matching}. Download or parse
         failures (FetchError, ReportError) propagate.
         """
         index = pollution_map.fetch_bulk(report)
+        result = {'considered': 0, 'filled': 0, 'years': 0, 'no_match': 0}
         marks = [pollution_map.empty_mark(report), pollution_map.bulk_mark(report)]
         queryset = pollution_map.fetchable(Facility.objects).filter(pollution_map_report__in=marks)
-        result = {'filled': 0, 'years': 0, 'no_match': 0}
-        for facility in queryset.select_related('air_district').order_by('pk'):
-            geoid = pollution_map.geoid(facility)
-            matched = []
-            for record in facility.emissions.all():
-                candidates = index.get((geoid, record.year), [])
-                if record.pm is None or not candidates:
-                    continue
-                row = next((c for c in candidates if c['PMT'] is not None and pm_matches(record.pm, c['PMT'])), None)
-                if row is None:
-                    result['no_match'] += 1
-                    continue
-                record.pm25 = row['PM2_5T']
-                for field, column in SCORE_COLUMNS.items():
-                    setattr(record, field, to_float(row[column]))
-                matched.append(record)
-            with transaction.atomic():
+        try:
+            for facility in queryset.select_related('air_district').order_by('pk'):
+                geoid = pollution_map.geoid(facility)
+                result['considered'] += 1
+                matched = []
+                for record in facility.emissions.all():
+                    candidates = index.get((geoid, record.year), [])
+                    if record.pm is None or not candidates:
+                        continue
+                    row = next((c for c in candidates if c['PMT'] is not None and pm_matches(record.pm, c['PMT'])), None)
+                    if row is None:
+                        result['no_match'] += 1
+                        continue
+                    record.pm25 = row['PM2_5T']
+                    for field, column in SCORE_COLUMNS.items():
+                        setattr(record, field, to_float(row[column]))
+                    matched.append(record)
+                with transaction.atomic():
+                    if matched:
+                        EmissionsRecord.objects.bulk_update(matched, ['pm25', *SCORE_COLUMNS])
+                    self.mark(facility, pollution_map.bulk_mark(report) if matched else pollution_map.empty_mark(report))
                 if matched:
-                    EmissionsRecord.objects.bulk_update(matched, ['pm25', *SCORE_COLUMNS])
-                self.mark(facility, pollution_map.bulk_mark(report) if matched else pollution_map.empty_mark(report))
-            if matched:
-                result['filled'] += 1
-                result['years'] += len(matched)
+                    result['filled'] += 1
+                    result['years'] += len(matched)
+        finally:
+            # Facilities commit one by one: a stop partway must not leave filled values behind cached aggregates.
+            if result['filled']:
+                stats.clear_caches()
         return result
 
     def bulk_summary(self, report, result):
         return (
-            f'{report}: {result["filled"]:,} facilities filled from the bulk files ({result["years"]:,} years), '
+            f'{report}: {result["considered"]:,} empty facilities checked, '
+            f'{result["filled"]:,} filled from the bulk files ({result["years"]:,} years), '
             f'{result["no_match"]:,} years with no matching PM total'
         )
 
@@ -195,8 +209,6 @@ class Command(BaseCommand):
             result = self.fill_from_bulk(report)
         except (pollution_map.FetchError, pollution_map.ReportError) as error:
             raise CommandError(f'Could not read the bulk files: {error}')
-        if result['filled']:
-            stats.clear_caches()
         self.stdout.write(self.bulk_summary(report, result))
 
     @staticmethod
@@ -309,9 +321,16 @@ class Command(BaseCommand):
         bulk_result = None
         if full_run:
             try:
-                bulk_result = self.fill_from_bulk(report)
-            except (pollution_map.FetchError, pollution_map.ReportError) as error:
-                self.stderr.write(f'Bulk files skipped: {error}')
+                try:
+                    bulk_result = self.fill_from_bulk(report)
+                except Exception as error:
+                    # The crawl's values are committed: whatever goes wrong here, it still gets stamped.
+                    self.stderr.write(f'Bulk files skipped: {error!r}')
+            except BaseException:
+                # A stop signal during the step: committed values must not hide behind cached aggregates.
+                if counts['fetched']:
+                    stats.clear_caches()
+                raise
         fetchable = pollution_map.fetchable(Facility.objects)
         remaining = fetchable.exclude(pollution_map_report__in=pollution_map.done_marks(report)).count()
         failed_total = fetchable.filter(pollution_map_report=pollution_map.failed_mark(report)).count()
