@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import DatabaseError
 from django.test import TestCase
 
 import pytest
@@ -17,6 +18,7 @@ from camp.apps.emissions import audit, stats
 from camp.apps.emissions.models import EmissionsRecord, Facility, SourceImport
 from camp.apps.regions.models import Region
 
+REPORT = 'a24_cei_facems_geoid'
 HEADER = (
     '["FAC_ID","YEAR","CO","CON","FACID","AB","ABN","DIS","DISN","FNAME","FSTREET","FCITY","FZIP","LAT","LON",'
     '"FSIC","SICN","TOGT","ROGT","VOCT","COT","NOXT","SOXT","PMT","PM10T","PM2_5T","NH3T","BENZENE","BUTADIENE",'
@@ -44,6 +46,8 @@ INDEX = (
     "var url = '...?rpt=a24_cei_facems_geoid';\n"
     '</script>\n'
     "<!-- old: rpt=a25_cei_facems_geoid -->\n"
+    "var a = './data/a24_facemsall2026_06_01a.txt';\n"
+    "var b = './data/a24_facemsone_oilgastable.txt';\n"
 )
 
 
@@ -156,6 +160,98 @@ class ClientTests(TestCase):
         assert pollution_map.rank_agreement({1: 1, 2: 2, 3: 3, 4: 4}, {1: 1, 2: 2, 3: 3, 4: None}) == (1.0, 3)
         assert pollution_map.rank_agreement({1: 1, 2: 1, 3: 1}, {1: 1, 2: 2, 3: 3})[0] is None
 
+FACEMSALL_HEADER = '"YEAR","FAC_ID","GEOID","PM","PM2_5","CANC_SCORE","CHRON_SCORE","ACUTE_SCORE"\n'
+OILGAS_HEADER = '"FAC_ID","YEAR","CO","AB","DIS","FACID","PMT","PM2_5T","CANC_SCORE","CHRON_SCORE","ACUTE_SCORE"\n'
+BULK_INDEX = (
+    '<html><script>\n'
+    "var a = './data/a24_facemsall2026_06_01a.txt';\n"
+    "var b = './data/a24_facemsone_oilgastable.txt';\n"
+    '</script>\n'
+)
+FACEMSALL_URL = pollution_map.MAP_URL + 'data/a24_facemsall2026_06_01a.txt'
+OILGAS_URL = pollution_map.MAP_URL + 'data/a24_facemsone_oilgastable.txt'
+
+
+class BulkClientTests(TestCase):
+    report = 'a24_cei_facems_geoid'
+
+    def test_discover_bulk_files_picks_newest_for_the_release(self):
+        html = (
+            "./data/a23_facemsall2025_11_18a.txt\n./data/a24_facemsall2026_01_02a.txt\n"
+            "./data/a24_facemsall2026_06_01a.txt\n// ./data/a24_facemsall2026_09_09a.txt\n"
+            "./data/a24_facemsone_oilgastable.txt\n./data/a23_facemsone_oilgastable.txt\n"
+        )
+        assert pollution_map.discover_bulk_files(html, self.report) == (
+            pollution_map.MAP_URL + 'data/a24_facemsall2026_06_01a.txt',
+            pollution_map.MAP_URL + 'data/a24_facemsone_oilgastable.txt',
+        )
+
+    def test_discover_bulk_files_missing_is_none(self):
+        assert pollution_map.discover_bulk_files('<html></html>', self.report) == (None, None)
+
+    def test_parse_bulk_facemsall(self):
+        text = (
+            FACEMSALL_HEADER
+            + '"2024","1","2024_15_SJV_SJU_2076","20.1","16.798","1.5","",""\n'
+            + '"2024","2","2024_54_SJV_SJU_","1","1","","",""\n'
+        )
+        rows = pollution_map.parse_bulk(text, 'facemsall')
+        assert len(rows) == 1
+        row = rows[0]
+        assert row['GEOID'] == '15_SJV_SJU_2076'
+        assert row['YEAR'] == 2024
+        assert row['PMT'] == Decimal('20.1')
+        assert row['PM2_5T'] == Decimal('16.798')
+        assert row['CHRON_SCORE'] is None
+
+    def test_parse_bulk_oilgas(self):
+        text = OILGAS_HEADER + '"104012",2024,15,"SJV","SJU",1547,40.0,32.931,,,\n'
+        row = pollution_map.parse_bulk(text, 'oilgas')[0]
+        assert row['GEOID'] == '15_SJV_SJU_1547'
+        assert row['PM2_5T'] == Decimal('32.931')
+
+    def test_parse_bulk_missing_column_is_a_report_error(self):
+        with pytest.raises(pollution_map.ReportError):
+            pollution_map.parse_bulk('"YEAR","GEOID"\n"2024","2024_1_A_B_2"\n', 'facemsall')
+
+    def test_parse_bulk_short_row_is_a_report_error(self):
+        with pytest.raises(pollution_map.ReportError):
+            pollution_map.parse_bulk(FACEMSALL_HEADER + '"2024","1"\n', 'facemsall')
+
+    def test_decode_never_raises_on_undefined_cp1252_bytes(self):
+        assert pollution_map._decode(b'a\x81b') is not None
+
+    def test_parse_bulk_bad_number_is_a_report_error(self):
+        text = FACEMSALL_HEADER + '"2024","1","2024_15_SJV_SJU_2076","20.1","abc","","",""\n'
+        with pytest.raises(pollution_map.ReportError):
+            pollution_map.parse_bulk(text, 'facemsall')
+
+    def serve(self, page, facemsall, oilgas):
+        def fake(url, headers=None, timeout=None):
+            if url == pollution_map.MAP_URL:
+                return MagicMock(status_code=200, text=page, headers={})
+            body = facemsall if 'facemsall' in url else oilgas
+            return MagicMock(status_code=200, content=body.encode(), text=body, headers={})
+        return patch.object(pollution_map.requests, 'get', side_effect=fake)
+
+    def test_fetch_bulk_indexes_both_files_facemsall_first(self):
+        facemsall = FACEMSALL_HEADER + '"2024","1","2024_15_SJV_SJU_1547","40","30","","",""\n'
+        oilgas = OILGAS_HEADER + '"104012",2024,15,"SJV","SJU",1547,40.0,32.931,,,\n'
+        with self.serve(BULK_INDEX, facemsall, oilgas):
+            rows = pollution_map.fetch_bulk(self.report)[('15_SJV_SJU_1547', 2024)]
+        assert len(rows) == 2
+        assert rows[0]['PM2_5T'] == Decimal('30')
+
+    def test_fetch_bulk_missing_file_is_a_fetch_error(self):
+        page = "./data/a24_facemsall2026_06_01a.txt\n"
+        with self.serve(page, FACEMSALL_HEADER, OILGAS_HEADER):
+            with pytest.raises(pollution_map.FetchError):
+                pollution_map.fetch_bulk(self.report)
+
+    def test_done_marks_include_bulk(self):
+        assert pollution_map.bulk_mark(self.report) in pollution_map.done_marks(self.report)
+        assert pollution_map.mark_report('bulk:' + self.report) == self.report
+
 
 COLUMNS = json.loads(HEADER)
 
@@ -182,6 +278,8 @@ class ImportCommandTests(TestCase):
         self.map_failures = 0
         self.statuses = {}
         self.later_bodies = {}
+        self.bulk_bodies = {}
+        self.bulk_status = 200
         self.requests = []
         self.specs = {
             '10_SJV_SJU_1': [
@@ -219,6 +317,10 @@ class ImportCommandTests(TestCase):
                 self.map_failures -= 1
                 return MagicMock(status_code=503, text='', headers={})
             return MagicMock(status_code=200, text=self.index, headers={})
+        if 'facemsall' in url or 'oilgastable' in url:
+            kind = 'facemsall' if 'facemsall' in url else 'oilgas'
+            body = self.bulk_bodies.get(kind, FACEMSALL_HEADER if kind == 'facemsall' else OILGAS_HEADER)
+            return MagicMock(status_code=self.bulk_status, text=body, content=body.encode(), headers={})
         geoid = url.split('geoid=%27')[1].split('%27')[0]
         status = self.statuses.get(geoid, 200)
         if geoid in self.later_bodies and self.facility_requests().count(geoid) > 1:
@@ -227,6 +329,9 @@ class ImportCommandTests(TestCase):
 
     def requested_urls(self):
         return list(self.requests)
+
+    def bulk_requests(self):
+        return [url for url in self.requests if 'facemsall' in url or 'oilgastable' in url]
 
     def facility_requests(self):
         return [url.split('geoid=%27')[1].split('%27')[0] for url in self.requests if 'geoid=' in url]
@@ -370,7 +475,7 @@ class ImportCommandTests(TestCase):
 
     def test_report_option_names_the_release_without_the_page(self):
         self.index = '<html></html>'
-        self.run_command(report='a24_cei_facems_geoid')
+        self.run_command(report='a24_cei_facems_geoid', limit=10)
         assert pollution_map.MAP_URL not in self.requested_urls()
         assert 'rpt=a24_cei_facems_geoid' in self.requested_urls()[-1]
 
@@ -381,11 +486,11 @@ class ImportCommandTests(TestCase):
     def test_the_highest_active_report_on_the_page_is_used(self):
         self.index = "<html>var a = 'rpt=a25_cei_facems_geoid'; var b = 'rpt=a24_cei_facems_geoid';</html>"
         self.run_command()
-        assert 'rpt=a25_cei_facems_geoid' in self.requested_urls()[-1]
+        assert 'rpt=a25_cei_facems_geoid' in [url for url in self.requested_urls() if 'geoid=' in url][-1]
 
     def test_the_map_page_is_retried_like_a_facility(self):
         self.map_failures = 2
-        self.run_command()
+        self.run_command(limit=10)
         waits = [call.args[0] for call in pollution_map.time.sleep.call_args_list]
         assert waits[:2] == [5, 15]
         assert self.requested_urls().count(pollution_map.MAP_URL) == 3
@@ -743,3 +848,162 @@ class ImportCommandTests(TestCase):
         self.statuses['15_SJV_SJU_2'] = 404
         self.run_command()
         assert self.err.getvalue().count('15_SJV_SJU_2') == 1
+
+    def set_bulk(self, facemsall=(), oilgas=()):
+        self.bulk_bodies['facemsall'] = FACEMSALL_HEADER + ''.join(
+            f'"{year}","1","{year}_{geoid}","{pm}","{pm25}","1.5","0.5","0.1"\n' for geoid, year, pm, pm25 in facemsall
+        )
+        self.bulk_bodies['oilgas'] = OILGAS_HEADER + ''.join(
+            f'"1",{year},{geoid.split("_")[0]},"{geoid.split("_")[1]}","{geoid.split("_")[2]}",{geoid.split("_")[3]},{pm},{pm25},1.5,0.5,0.1\n'
+            for geoid, year, pm, pm25 in oilgas
+        )
+
+    def give_pm(self, pk=2, year=2024, pm='20'):
+        EmissionsRecord.objects.filter(facility_id=pk, year=year).update(pm=Decimal(pm))
+
+    def test_bulk_fills_an_empty_facility_and_marks_it_bulk(self):
+        self.give_pm()
+        self.run_command()
+        self.set_bulk(facemsall=[('15_SJV_SJU_2', 2024, '20.1', '16.798')])
+        out = self.run_command(bulk=True)
+        record = EmissionsRecord.objects.get(facility_id=2, year=2024)
+        assert record.pm25 == Decimal('16.798') and record.carb_cancer_score == 1.5
+        assert Facility.objects.get(pk=2).pollution_map_report == 'bulk:' + REPORT
+        assert '1 facilities checked, 1 filled from the bulk files (1 years)' in out
+
+    def test_bulk_picks_the_candidate_matching_our_pm(self):
+        self.give_pm()
+        self.run_command()
+        self.set_bulk(
+            facemsall=[('15_SJV_SJU_2', 2024, '480', '1.0'), ('15_SJV_SJU_2', 2024, '20', '16.0')],
+            oilgas=[('15_SJV_SJU_2', 2024, '0.025', '0.02')],
+        )
+        self.run_command(bulk=True)
+        assert EmissionsRecord.objects.get(facility_id=2, year=2024).pm25 == Decimal('16.0')
+
+    def test_bulk_skips_slices_and_keeps_empty(self):
+        self.give_pm()
+        self.run_command()
+        self.set_bulk(oilgas=[('15_SJV_SJU_2', 2024, '0.025', '0.02')])
+        out = self.run_command(bulk=True)
+        assert EmissionsRecord.objects.get(facility_id=2, year=2024).pm25 is None
+        assert Facility.objects.get(pk=2).pollution_map_report == 'empty:' + REPORT
+        assert '1 years with no matching PM total' in out
+
+    def test_bulk_mark_goes_back_to_empty_when_nothing_matches_and_keeps_values(self):
+        self.give_pm()
+        EmissionsRecord.objects.filter(facility_id=2, year=2024).update(pm25=Decimal('16.0'))
+        Facility.objects.filter(pk=2).update(pollution_map_report='bulk:' + REPORT)
+        self.run_command(bulk=True)
+        assert Facility.objects.get(pk=2).pollution_map_report == 'empty:' + REPORT
+        assert EmissionsRecord.objects.get(facility_id=2, year=2024).pm25 == Decimal('16.0')
+
+    def test_bulk_ignores_facilities_with_rows(self):
+        self.run_command()
+        self.set_bulk(facemsall=[('10_SJV_SJU_1', 2024, '1.0', '5.0')])
+        self.run_command(bulk=True)
+        assert Facility.objects.get(pk=1).pollution_map_report == REPORT
+        assert EmissionsRecord.objects.get(facility_id=1, year=2024).pm25 == Decimal('0.9')
+
+    def test_bulk_download_failure_is_a_command_error(self):
+        self.bulk_status = 404
+        with pytest.raises(CommandError):
+            self.run_command(bulk=True)
+
+    def test_bulk_cannot_combine_with_limit(self):
+        for option in ({'limit': 1}, {'facility': ['x']}, {'refresh': True}):
+            with pytest.raises(CommandError):
+                self.run_command(bulk=True, **option)
+
+    def test_full_crawl_runs_the_bulk_step_and_stamps_it(self):
+        self.give_pm()
+        self.set_bulk(facemsall=[('15_SJV_SJU_2', 2024, '20', '16.0')])
+        self.run_command()
+        assert Facility.objects.get(pk=2).pollution_map_report == 'bulk:' + REPORT
+        assert SourceImport.objects.latest('pk').notes['bulk_filled'] == 1
+
+    def test_full_crawl_survives_a_bulk_failure(self):
+        self.bulk_status = 404
+        self.run_command()
+        assert SourceImport.objects.latest('pk').notes['bulk_filled'] == 0
+        assert 'Bulk files skipped' in self.err.getvalue()
+
+    def test_full_crawl_survives_a_malformed_bulk_row(self):
+        self.give_pm()
+        self.bulk_bodies['facemsall'] = FACEMSALL_HEADER + '"2024","1"\n'
+        self.run_command()
+        assert SourceImport.objects.latest('pk').notes['bulk_filled'] == 0
+        assert 'Bulk files skipped' in self.err.getvalue()
+
+    def test_full_crawl_survives_a_database_error_in_the_bulk_step(self):
+        with patch('camp.apps.emissions.management.commands.import_pollution_map.Command.fill_from_bulk', side_effect=DatabaseError('boom')):
+            self.run_command()
+        assert SourceImport.objects.latest('pk').notes['bulk_filled'] == 0
+        assert 'Bulk files skipped' in self.err.getvalue()
+
+    def test_a_stop_during_the_bulk_step_clears_the_caches(self):
+        with patch('camp.apps.emissions.management.commands.import_pollution_map.Command.fill_from_bulk', side_effect=SystemExit(143)):
+            with patch.object(stats, 'clear_caches') as clear:
+                with pytest.raises(SystemExit):
+                    self.run_command()
+        assert clear.called
+
+    def test_refetching_a_bulk_facility_that_answers_empty_keeps_its_mark_and_values(self):
+        self.give_pm()
+        EmissionsRecord.objects.filter(facility_id=2, year=2024).update(pm25=Decimal('16.0'))
+        Facility.objects.filter(pk=2).update(pollution_map_report='bulk:' + REPORT)
+        sqid = Facility.objects.get(pk=2).sqid
+        self.run_command(facility=[sqid])
+        assert Facility.objects.get(pk=2).pollution_map_report == 'bulk:' + REPORT
+        assert EmissionsRecord.objects.get(facility_id=2, year=2024).pm25 == Decimal('16.0')
+
+    def test_a_failure_partway_through_the_bulk_step_stamps_what_was_filled(self):
+        self.give_pm()
+        self.run_command()
+        copy = self.add_copies(1)[0]
+        record = EmissionsRecord.objects.get(facility_id=2, year=2024)
+        record.pk = None
+        record.facility = copy
+        record.save()
+        Facility.objects.filter(pk=copy.pk).update(pollution_map_report='empty:' + REPORT)
+        self.set_bulk(facemsall=[
+            ('15_SJV_SJU_2', 2024, '20.1', '16.798'), (pollution_map.geoid(copy), 2024, '20.1', '16.798'),
+        ])
+        real = EmissionsRecord.objects.bulk_update
+        calls = []
+
+        def flaky(*args, **kwargs):
+            calls.append(1)
+            if len(calls) > 1:
+                raise DatabaseError('boom')
+            return real(*args, **kwargs)
+
+        with patch.object(EmissionsRecord.objects, 'bulk_update', side_effect=flaky):
+            self.run_command()
+        assert 'Bulk files skipped' in self.err.getvalue()
+        assert SourceImport.objects.latest('pk').notes['bulk_filled'] == 1
+        assert Facility.objects.get(pk=2).pollution_map_report == 'bulk:' + REPORT
+
+    def test_the_no_data_stop_leaves_bulk_facilities_marked_bulk(self):
+        self.run_command()
+        self.add_copies(30)
+        originals = list(Facility.objects.filter(pk__lte=3))
+        for key in self.bodies:
+            self.bodies[key] = EMPTY
+        EmissionsRecord.objects.filter(facility__in=originals).update(pm25=Decimal('16.0'))
+        Facility.objects.filter(pk__in=[f.pk for f in originals]).update(pollution_map_report='bulk:' + REPORT)
+        with pytest.raises(CommandError, match='gave no data'):
+            self.run_command(refresh=True)
+        assert set(Facility.objects.filter(pk__in=[f.pk for f in originals]).values_list('pollution_map_report', flat=True)) == {'bulk:' + REPORT}
+
+    def test_bulk_clears_the_caches_when_it_fills(self):
+        self.give_pm()
+        self.run_command()
+        self.set_bulk(facemsall=[('15_SJV_SJU_2', 2024, '20.1', '16.798')])
+        with patch.object(stats, 'clear_caches') as clear:
+            self.run_command(bulk=True)
+        assert clear.called
+
+    def test_limited_crawl_does_not_run_the_bulk_step(self):
+        self.run_command(limit=1)
+        assert self.bulk_requests() == []

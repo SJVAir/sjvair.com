@@ -11,7 +11,7 @@ Run on Heroku as `heroku run -a <app> -- python manage.py <command>`. For long j
 | **BEFORE IT EXPIRES** | | | | |
 | NASA Earthdata token (TEMPO) | `renew_earthdata_token` | Every 60 days; reminder email at 10 days or less left | Interactive `heroku run` (prompts) | TEMPO ingest fails (401) once it lapses |
 | **YEARLY** | | | | |
-| CARB facility PM2.5 | `import_pollution_map` | After CARB posts a new Pollution Mapping Tool release | Detached dyno, ~2.75 h | After `import_ceidars`. PM2.5 becomes the default only after a full run finishes; check `audit_emissions_imports` |
+| CARB facility PM2.5 | `import_pollution_map` | After CARB posts a new Pollution Mapping Tool release | Detached dyno, ~2.75 h | After `import_ceidars`. PM2.5 becomes the default only after a full run finishes; check `audit_emissions_imports`. Ends by filling empties from CARB's bulk files |
 | CEIDARS facilities | `import_ceidars --year YYYY` | When CARB posts a new inventory year | Detached dyno | Run first; others build on it |
 | Toxic contaminants per facility | `import_toxics --year YYYY` | Same year as CEIDARS | Detached dyno | After `import_ceidars` |
 | County inventory (CEPAM) | `import_cepam --year YYYY` | Same year as CEIDARS | Detached dyno | Accepts a range, e.g. 2010-2024 |
@@ -58,12 +58,18 @@ heroku run:detached -a <app> -- python manage.py import_pollution_map
 heroku run -a <app> -- python manage.py audit_emissions_imports
 ```
 
-- Each facility is marked for the release R in `pollution_map_report`: `R` (CARB's rows written), `empty:R` (CARB answered with a header only; values the facility already has are kept), or `failed:R` (a 4xx, an unreadable body, a 5xx or timeout after the retries, or values that would not save; nothing written).
-- Resumable: run the same command again. It skips `R` and `empty:R` facilities and fetches the rest, the `failed:R` ones last.
+- Each facility is marked for the release R in `pollution_map_report`: `R` (CARB's rows written), `empty:R` (CARB answered with a header only; values the facility already has are kept), `bulk:R` (an empty answer filled from the map's bulk files, see below), or `failed:R` (a 4xx, an unreadable body, a 5xx or timeout after the retries, or values that would not save; nothing written).
+- Resumable: run the same command again. It skips `R`, `empty:R` and `bulk:R` facilities and fetches the rest, the `failed:R` ones last.
 - One stop rule: 25 facilities in a row with no data (empty or failed) stop the run; rows reset the count. When the stop fires, the `empty:R` facilities of that streak become `failed:R` (CARB may have been failing in disguise), so the next run retries them. A facility that was already `failed:R` when the run began and answers empty is marked `empty:R` (confirmed empty twice) and counts toward nothing. One that fails again does not count toward the stop either, but 25 of those in a row end the retry queue: the run stops fetching, prints how many it left untried, and finishes normally (stamp written; not complete if more than 10 are still `failed:R`). The retry queue is shuffled, so each run tries different ones. A facility already marked `R` or `empty:R` that fails during a `--refresh` keeps its mark (the failure is still reported). Run it again to resume.
 - PM2.5 becomes the explorer's default for a year only after a run over every facility (no `--limit` or `--facility`) leaves nothing unfetched but at most 10 `failed:R` facilities, the run's newest PM2.5 year reaches that year (stamped as `last_year`), and the year has PM2.5. A new year stays on NOx until then.
-- `audit_emissions_imports` counts the marks: OK once a complete run is stamped, nothing is unfetched and at most 10 failed (the first 10 listed). It reports on the newest release any facility mark names, even if that run was stopped. PARTIAL (run the bare command) otherwise. If more than 5% of the answers were empty it asks you to check a few of them at CARB: CARB may have answered empty in error, and `--refresh` fetches everything again.
-- Flags: `--pause SECONDS` (default 1.0), `--refresh` (refetch all), `--limit N` (0 fetches nothing), `--facility <sqid>` (repeatable), `--report NAME` (the release, when the map page cannot be read).
+- `audit_emissions_imports` counts the marks: OK once a complete run is stamped, nothing is unfetched and at most 10 failed (the first 10 listed). It reports on the newest release any facility mark names, even if that run was stopped. PARTIAL (run the bare command) otherwise. If more than 5% of the answers were empty it asks you to run `--bulk` first when nothing has been filled from the bulk files, else to check a few of them at CARB: CARB may have answered empty in error, and `--refresh` fetches everything again.
+- Bulk files: the per-facility endpoint answers header-only for some facilities the map does show, because the map serves them from two bulk files (`aNN_facemsall<date>.txt` for GHG reporters, `aNN_facemsone_oilgastable.txt` for oil and gas). A full crawl ends by filling its `empty:R` facilities from those files. A year is filled only where the file's PM total matches our CEIDARS PM (within 1%), because the oil/gas table is sometimes a slice of a facility. A facility with at least one matched year is marked `bulk:R`; the rest stay `empty:R`. A bulk download failure at the end of a crawl is a warning; the crawl still stamps (`bulk_filled` in its notes). To fill without recrawling (seconds; the audit suggests this when nothing has been filled yet):
+
+```
+heroku run -a <app> -- python manage.py import_pollution_map --bulk
+```
+
+- Flags: `--bulk` (only the bulk step; not with `--limit`, `--facility` or `--refresh`), `--pause SECONDS` (default 1.0), `--refresh` (refetch all), `--limit N` (0 fetches nothing), `--facility <sqid>` (repeatable), `--report NAME` (the release, when the map page cannot be read).
 
 ### Emissions order
 

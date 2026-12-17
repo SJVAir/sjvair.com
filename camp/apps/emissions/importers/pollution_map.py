@@ -5,8 +5,11 @@ The tool's map loads each facility's popup from one JSON endpoint
 (`json03.php?geoid='{CO}_{AB}_{DIS}_{FACID}'&rpt=...&json=y`). One call per
 facility returns every inventory year from 2008 on. PM2.5 there is CARB's
 estimate from the facility's total PM (particle-size profiles per source type),
-not a facility-reported value. There is no bulk form: a `year=` request returns
-nothing.
+not a facility-reported value. A `year=` request returns nothing.
+
+The endpoint answers header-only for some facilities the map does show, which it serves from two bulk files
+(`aNN_facemsall<date>.txt` for GHG reporters, `aNN_facemsone_oilgastable.txt` for oil and gas). `fetch_bulk`
+reads those (two requests per run); the import command trusts a bulk row only where its PM total matches ours.
 
 Etiquette: one request a second at most, only facilities we already hold, and
 once a year when CARB publishes. The report prefix (`a24_cei_facems_geoid`)
@@ -18,6 +21,8 @@ The body isn't strict JSON; `parse_response` tolerates leading-dot numbers
 and refuses NaN and Infinity.
 """
 
+import csv
+import io
 import json
 import math
 import re
@@ -59,13 +64,29 @@ class FetchError(Exception):
     """CARB wouldn't answer: retries ran out, or a non-retryable status."""
 
 
-def discover_report(html):
-    """The highest active `rpt=aNN_cei_facems_geoid` on the map page, or None."""
+def _active_html(html):
+    """The page without HTML comments, block comments and `//` lines."""
     html = re.sub(r'<!--.*?-->', '', html, flags=re.S)
     html = re.sub(r'/\*.*?\*/', '', html, flags=re.S)
-    lines = [line for line in html.splitlines() if not line.strip().startswith('//')]
-    found = REPORT_RE.findall('\n'.join(lines))
+    return '\n'.join(line for line in html.splitlines() if not line.strip().startswith('//'))
+
+
+def discover_report(html):
+    """The highest active `rpt=aNN_cei_facems_geoid` on the map page, or None."""
+    found = REPORT_RE.findall(_active_html(html))
     return max(found) if found else None
+
+
+def discover_bulk_files(html, report):
+    """(facemsall URL, oil/gas URL) for `report`'s release on the map page; None for one it doesn't name."""
+    html = _active_html(html)
+    prefix = re.escape(report.split('_')[0])
+    facemsall = re.findall(rf'data/({prefix}_facemsall\d{{4}}_\d{{2}}_\d{{2}}[a-z]?\.txt)', html)
+    oilgas = re.findall(rf'data/({prefix}_facemsone_oilgastable\.txt)', html)
+    return (
+        MAP_URL + 'data/' + max(facemsall) if facemsall else None,
+        MAP_URL + 'data/' + oilgas[0] if oilgas else None,
+    )
 
 
 def geoid(facility):
@@ -154,9 +175,85 @@ def find_report():
     return discover_report(_get(MAP_URL, 'map page').text)
 
 
+BULK_KINDS = {
+    'facemsall': {'required': {'YEAR', 'GEOID', 'PM', 'PM2_5', 'CANC_SCORE', 'CHRON_SCORE', 'ACUTE_SCORE'}},
+    'oilgas': {'required': {'YEAR', 'CO', 'AB', 'DIS', 'FACID', 'PMT', 'PM2_5T', 'CANC_SCORE', 'CHRON_SCORE', 'ACUTE_SCORE'}},
+}
+BULK_NUMBERS = ('PMT', 'PM2_5T', 'CANC_SCORE', 'CHRON_SCORE', 'ACUTE_SCORE')
+
+
+def _bulk_number(value, column):
+    value = (value or '').strip()
+    if value == '':
+        return None
+    try:
+        number = Decimal(value)
+    except ArithmeticError as error:
+        raise ReportError(f'{column} is not a number: {value!r}') from error
+    if not number.is_finite():
+        raise ReportError(f'{column} is not a number: {value!r}')
+    return number
+
+
+def parse_bulk(text, kind):
+    """
+    One dict per usable row of a bulk file, in the crawl's keys: GEOID (no year), YEAR, PMT, PM2_5T and the
+    three scores (Decimal, or None when blank). `kind` is `facemsall` or `oilgas`.
+    """
+    reader = csv.DictReader(io.StringIO(text.lstrip('\ufeff')))
+    required = BULK_KINDS[kind]['required']
+    missing = required - set(reader.fieldnames or [])
+    if missing:
+        raise ReportError(f'{kind}: missing columns: {sorted(missing)}')
+    rows = []
+    for raw in reader:
+        if any(raw.get(column) is None for column in required):
+            raise ReportError(f'{kind}: a row is shorter than the header')
+        try:
+            year = int(raw['YEAR'])
+        except (TypeError, ValueError) as error:
+            raise ReportError(f'{kind}: bad YEAR {raw["YEAR"]!r}') from error
+        if kind == 'facemsall':
+            key = raw['GEOID'].strip()
+            if key.endswith('_'):
+                continue
+            key = key.split('_', 1)[1] if '_' in key else key
+            values = {'PMT': raw['PM'], 'PM2_5T': raw['PM2_5']}
+        else:
+            key = f'{raw["CO"]}_{raw["AB"]}_{raw["DIS"]}_{raw["FACID"]}'
+            values = {'PMT': raw['PMT'], 'PM2_5T': raw['PM2_5T']}
+        for column in ('CANC_SCORE', 'CHRON_SCORE', 'ACUTE_SCORE'):
+            values[column] = raw[column]
+        row = {'GEOID': key, 'YEAR': year}
+        for column in BULK_NUMBERS:
+            row[column] = _bulk_number(values[column], column)
+        rows.append(row)
+    return rows
+
+
+def _decode(content):
+    try:
+        return content.decode('utf-8')
+    except UnicodeDecodeError:
+        return content.decode('cp1252', errors='replace')
+
+
+def fetch_bulk(report):
+    """{(GEOID, YEAR): [rows]} from the release's two bulk files: facemsall rows first, then oil/gas, file order kept."""
+    urls = discover_bulk_files(_get(MAP_URL, 'map page').text, report)
+    index = {}
+    for kind, url in zip(('facemsall', 'oilgas'), urls):
+        if url is None:
+            raise FetchError(f'bulk file not on the map page: {kind}')
+        for row in parse_bulk(_decode(_get(url, f'bulk {kind}').content), kind):
+            index.setdefault((row['GEOID'], row['YEAR']), []).append(row)
+    return index
+
+
 # A facility's `pollution_map_report` mark for a release R: `R` once CARB's rows are written, `empty:R` when
-# CARB answered with a header only (values kept), `failed:R` when it couldn't be fetched, read or written.
-# `R` and `empty:R` are done; `failed:R` is retried by the next run.
+# CARB answered with a header only (values kept), `bulk:R` when an empty answer was filled from the bulk files,
+# `failed:R` when it couldn't be fetched, read or written. `R`, `empty:R` and `bulk:R` are done; `failed:R` is
+# retried by the next run.
 def empty_mark(report):
     return f'empty:{report}'
 
@@ -165,12 +262,16 @@ def failed_mark(report):
     return f'failed:{report}'
 
 
+def bulk_mark(report):
+    return f'bulk:{report}'
+
+
 def done_marks(report):
-    return [report, empty_mark(report)]
+    return [report, empty_mark(report), bulk_mark(report)]
 
 
 def mark_report(mark):
-    """The release a facility mark names (`R`, `empty:R` or `failed:R`), or None when it names none."""
+    """The release a facility mark names (`R`, `empty:R`, `bulk:R` or `failed:R`), or None when it names none."""
     report = mark.split(':', 1)[-1]
     return report if REPORT_NAME_RE.fullmatch(report) else None
 

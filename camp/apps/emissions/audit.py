@@ -146,7 +146,7 @@ def _pollution_map_fix(report):
 def pollution_map():
     """
     import_pollution_map's progress on the newest release, from the facility marks (`R` rows, `empty:R`,
-    `failed:R`, else not fetched): OK once a complete run is stamped, nothing is unfetched, at most
+    `bulk:R`, `failed:R`, else not fetched): OK once a complete run is stamped, nothing is unfetched, at most
     MAX_FAILED failed and at most EMPTY_WARN_SHARE of the answers were empty.
     """
     command = 'import_pollution_map'
@@ -158,11 +158,14 @@ def pollution_map():
         return Step(command, MISSING, f'0/{total:,} facilities fetched for no release; {_stamped(stamp)}', fix)
     marks = dict(fetchable.values_list('pollution_map_report').annotate(n=Count('pk')).values_list('pollution_map_report', 'n'))
     rows = marks.get(report, 0)
+    bulk = marks.get(pollution_map_importer.bulk_mark(report), 0)
     empty = marks.get(pollution_map_importer.empty_mark(report), 0)
     failed = marks.get(pollution_map_importer.failed_mark(report), 0)
-    unfetched = total - rows - empty - failed
+    unfetched = total - rows - bulk - empty - failed
+    fetched = rows + bulk + empty
     found = (
-        f'{rows + empty:,}/{total:,} facilities fetched for {report} ({rows:,} with rows, {empty:,} empty), '
+        f'{fetched:,}/{total:,} facilities fetched for {report} '
+        f'({rows:,} with rows, {bulk:,} from bulk files, {empty:,} empty), '
         f'{failed:,} failed; {_stamped(stamp)}'
     )
     notes = []
@@ -174,7 +177,7 @@ def pollution_map():
         shown = ', '.join(geoids[:FAILED_LISTED])
         more = f', …and {len(geoids) - FAILED_LISTED:,} more' if len(geoids) > FAILED_LISTED else ''
         notes.append(f'failed ({len(geoids):,}): {shown}{more}')
-    if not rows + empty:
+    if not fetched:
         return Step(command, MISSING, found, fix, notes=notes)
     complete = SourceImport.objects.filter(
         source=pollution_map_importer.SOURCE, version=report, notes__complete=True,
@@ -187,11 +190,12 @@ def pollution_map():
         if not complete:
             notes.append('no full run has finished for this release; run the bare command (no --limit or --facility)')
         return Step(command, PARTIAL, found, fix, notes=notes)
-    if empty / (rows + empty) > EMPTY_WARN_SHARE:
-        notes.insert(0, (
-            f'{empty / (rows + empty):.0%} of the answers were empty (over {EMPTY_WARN_SHARE:.0%}): CARB may have answered '
-            f'empty in error; check a few at CARB and rerun with --refresh'
-        ))
+    if empty / fetched > EMPTY_WARN_SHARE:
+        share = f'{empty / fetched:.0%} of the answers were empty (over {EMPTY_WARN_SHARE:.0%})'
+        if not bulk:
+            notes.insert(0, f"{share}; fill them from CARB's bulk files first; if that fills nothing, check a few at CARB and rerun with --refresh")
+            return Step(command, NEEDED, found, 'python manage.py import_pollution_map --bulk', notes=notes)
+        notes.insert(0, f'{share}: CARB may have answered empty in error; check a few at CARB and rerun with --refresh')
         return Step(command, NEEDED, found, 'python manage.py import_pollution_map --refresh', notes=notes)
     return Step(command, OK, found, notes=notes)
 
