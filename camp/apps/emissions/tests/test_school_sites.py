@@ -5,7 +5,7 @@ from django.test import TestCase
 
 from camp.apps.emissions import areas, schools, stats
 from camp.apps.emissions.models import Facility
-from camp.apps.emissions.pollutants import get_pollutant
+from camp.apps.emissions.pollutants import POLLUTANTS
 from camp.apps.emissions.tests.test_dairies import make_dairy
 from camp.apps.emissions.tests.test_wells import location, make_well, north_of
 from camp.apps.regions.models import Location, Region
@@ -28,7 +28,7 @@ class SchoolSitesTestCase(TestCase):
         make_well('0401900001', north_of(self.plant.point, 2000), self.fresno)
 
     def scope(self, **kwargs):
-        return stats.Scope(year=2024, county=None, pollutant=get_pollutant('nox'), **kwargs)
+        return stats.Scope(year=2024, county=None, pollutant=POLLUTANTS['nox'], **kwargs)
 
     def rows(self, **filters):
         return {row['name']: row for row in schools.area_sites(areas.RegionArea(self.fresno), self.scope(), **filters)}
@@ -75,17 +75,17 @@ class SiteIndexTests(SchoolSitesTestCase):
 class SchoolsTabTests(SchoolSitesTestCase):
     def test_the_tab(self):
         url = self.fresno.get_emissions_tab_url('schools')
-        content = self.client.get(url, {'year': '2024'}).content.decode()
+        content = self.client.get(url, {'year': '2024', 'pollutant': 'nox'}).content.decode()
         assert 'site-table' in content and 'CLOSE ELEMENTARY' in content
         assert 'Near a facility · 1,000 ft' in content and '(¼ mile)' not in content
         # Under the map, in its column; the count and the CSV button over the table, as on every data table.
         assert content.index('facility-map map-canvas') < content.index('class="table-toolbar"') < content.index('site-table')
         assert 'Showing 1&ndash;3 of 3 sites' in content and '<span>Download CSV</span>' in content
         assert '<small class="sort-note">(1,000 ft)</small>' in content
-        narrowed = self.client.get(url, {'year': '2024', 'q': 'close'}).content.decode()
+        narrowed = self.client.get(url, {'year': '2024', 'q': 'close', 'pollutant': 'nox'}).content.decode()
         assert 'Showing 1&ndash;1 of 1 site <span class="has-text-grey">(3 in all)</span>' in narrowed
         assert f'href="{url}' in self.client.get(self.fresno.get_emissions_url()).content.decode()
-        response = self.client.get(url, {'format': 'csv', 'year': '2024'})
+        response = self.client.get(url, {'format': 'csv', 'year': '2024', 'pollutant': 'nox'})
         assert response['Content-Type'] == 'text/csv'
         lines = response.content.decode().strip().splitlines()
         assert lines[0].startswith('name,type,city,latitude,longitude,facilities_within_1000ft,nox_tons_per_year_within_1000ft_2024') and len(lines) == 4

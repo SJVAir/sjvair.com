@@ -223,10 +223,17 @@ def years_span(queryset) -> Span:
 
 
 def emissions_span(entry_type):
-    """Facility inventories by year (the (year, facility) index); methane plumes by observation."""
+    """
+    Facility inventories by year (the (year, facility) index); methane plumes by
+    observation. PM2.5 spans only the years with an estimate (CARB's, filled by
+    the crawl), since a record without one holds no PM2.5.
+    """
     spans = []
     if entry_type is None or entry_type.startswith('facility-'):
-        spans.append(years_span(EmissionsRecord.objects.all()))
+        records = EmissionsRecord.objects.all()
+        if entry_type == 'facility-pm25':
+            records = records.filter(pm25__isnull=False)
+        spans.append(years_span(records))
     if entry_type is None or entry_type == 'methane-emission-rate':
         spans.append(min_max(MethanePlume.objects.all(), 'observed_at'))
     return combine(*spans)

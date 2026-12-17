@@ -121,6 +121,7 @@ Bulma messages, and a long list folds into headlines that open
 <table class="table is-narrow is-fullwidth about-table">
     <thead><tr><th>Pollutant</th><th>What it is</th><th>Unit</th></tr></thead>
     <tbody>
+        <tr><td><strong>PM2.5</strong></td><td>Fine particles 2.5 microns across and smaller; CARB's estimate for each facility, from its total PM</td><td>tons/year</td></tr>
         <tr><td><strong>NOx</strong></td><td>Nitrogen oxides; with ROG, forms ozone and fine particles</td><td>tons/year</td></tr>
         <tr><td><strong>ROG</strong></td><td>Reactive organic gases; with NOx, forms ozone and fine particles</td><td>tons/year</td></tr>
         <tr><td><strong>Total PM</strong></td><td>All particulate matter</td><td>tons/year</td></tr>
@@ -131,7 +132,8 @@ Bulma messages, and a long list folds into headlines that open
     </tbody>
 </table>
 </div>
-<p>CARB's facility inventory doesn't report PM2.5 by facility, so the explorer shows Total PM and PM10 instead.</p>
+<p>Facilities report total PM, not PM2.5. The explorer's PM2.5 is CARB's estimate from its Pollution Mapping Tool, which splits each facility's total PM by the particle sizes typical of its kinds of sources.</p>
+<p>CARB rounds these estimates to a thousandth of a ton, so very small facilities show zero PM2.5, and a few show slightly more PM2.5 than total PM.</p>
 </section>
 
 <section class="about-section" id="weighted-toxics">
@@ -140,7 +142,9 @@ Bulma messages, and a long list folds into headlines that open
 <table class="table is-narrow is-fullwidth about-table"><tbody>
     <tr><th scope="row">Cancer-weighted</th><td>pounds × OEHHA inhalation unit risk × molecular-weight adjustment factor × 7,700</td></tr>
     <tr><th scope="row">Hazard-weighted</th><td>pounds ÷ chronic reference exposure level × 0.01712</td></tr>
+    <tr><th scope="row">Acute-weighted</th><td>pounds ÷ acute reference exposure level × 0.1712</td></tr>
 </tbody></table>
+<p>The acute measure weights pounds by OEHHA's acute reference exposure levels (short-term exposure) and is shown, like the others, as a share of the Valley total.</p>
 <p>A facility's or area's number is shown as its <strong>share of the Valley total</strong> that year.</p>
 <div class="about-points">
     <details>
@@ -260,7 +264,7 @@ Bulma messages, and a long list folds into headlines that open
     </details>
     <details>
         <summary>County dairy emissions</summary>
-        <div class="about-point-body"><p>The Counties view and the county pages use CARB's county inventory (CEPAM) for dairy cattle waste. The explorer shows its ROG, TOG, total PM and PM10; CARB reports no NOx, SOx or CO from dairy cattle, and CEPAM has no ammonia, so the county dairy pages take dairy-cattle ammonia from EPA's NEI. That's the animals and their manure only. Feed and silage are left out: CARB reports them separately, without assigning them to an animal type, and for ROG they're the larger source, so these figures understate dairies' ROG. Like the rest of CEPAM, these are CARB's projections from its 2017 base year, converted from tons per day to tons per year.</p></div>
+        <div class="about-point-body"><p>The Counties view and the county pages use CARB's county inventory (CEPAM) for dairy cattle waste. The explorer shows its ROG, TOG, total PM, PM10 and PM2.5; CARB reports no NOx, SOx or CO from dairy cattle, and CEPAM has no ammonia, so the county dairy pages take dairy-cattle ammonia from EPA's NEI. That's the animals and their manure only. Feed and silage are left out: CARB reports them separately, without assigning them to an animal type, and for ROG they're the larger source, so these figures understate dairies' ROG. Like the rest of CEPAM, these are CARB's projections from its 2017 base year, converted from tons per day to tons per year.</p></div>
     </details>
 </div>
 </section>

@@ -1,11 +1,14 @@
+from decimal import Decimal
+
 from django.contrib.gis.geos import Point
 from django.core.cache import cache
 from django.http import QueryDict
 from django.test import SimpleTestCase, TestCase
 
 from camp.apps.emissions import cepam, stats
-from camp.apps.emissions.models import CountyInventory, EmissionsRecord, Facility, ToxicPollutant
-from camp.apps.emissions.pollutants import NH3, POLLUTANTS, PRECURSORS, get_pollutant
+from camp.apps.emissions.models import CountyInventory, EmissionsRecord, Facility, SourceImport, ToxicPollutant
+from camp.apps.emissions.pollutants import CRITERIA, NH3, POLLUTANTS, PRECURSORS
+from camp.apps.emissions.tests import publish_pm25
 from camp.apps.regions.models import Region
 
 
@@ -22,6 +25,7 @@ class StatsTestCase(TestCase):
 
     def setUp(self):
         cache.clear()
+        publish_pm25()
         self.fresno = Region.objects.get(type=Region.Type.COUNTY, slug='fresno')
         self.kern = Region.objects.get(type=Region.Type.COUNTY, slug='kern')
         self.plant = Facility.objects.get(name='TEST PLANT')
@@ -36,12 +40,16 @@ class PollutantTests(TestCase):
         assert POLLUTANTS['cancer'].unit == 'share' and POLLUTANTS['cancer'].unit_label == 'share of Valley total'
         assert POLLUTANTS['chronic'].weighted and not POLLUTANTS['nox'].weighted
         assert POLLUTANTS['pm'].label == 'Total PM'
-        assert 'pm25' not in POLLUTANTS
 
-    def test_get_pollutant_falls_back_to_the_kind_default(self):
-        assert get_pollutant('rog').key == 'rog'
-        assert get_pollutant('bogus').key == 'nox'
-        assert get_pollutant('cancer').key == 'nox'
+    def test_acute(self):
+        assert POLLUTANTS['acute'].weight_field == 'acute_weight'
+        assert POLLUTANTS['acute'].unit == 'share' and POLLUTANTS['acute'].toxic
+        assert stats.resolve_toxic('acute').key == 'acute'
+
+    def test_pm25(self):
+        pm25 = POLLUTANTS['pm25']
+        assert (pm25.label, pm25.unit) == ('PM2.5', 'tons')
+        assert CRITERIA[0] is pm25
 
 
 class ScopeTests(StatsTestCase):
@@ -49,12 +57,12 @@ class ScopeTests(StatsTestCase):
         s = scope()
         assert s.year == 2024
         assert s.county is None
-        assert s.pollutant.key == 'nox'
+        assert s.pollutant.key == 'pm25'
         assert not s.minor and not s.toxics
 
     def test_bad_values_fall_back(self):
         s = scope(year=1999, county='nowhere', pollutant='bogus')
-        assert (s.year, s.county, s.pollutant.key) == (2024, None, 'nox')
+        assert (s.year, s.county, s.pollutant.key) == (2024, None, 'pm25')
 
     def test_toxics_and_county(self):
         s = scope(toxics=1, county='fresno', minor=1)
@@ -89,8 +97,8 @@ class ToxicResolutionTests(StatsTestCase):
 
     def test_toxic_options_order_and_precursor_exclusion(self):
         keys = [p.key for p in stats.toxic_options(2024)]
-        assert keys == ['cancer', 'chronic', 'diesel-pm', 'benzene', 'isopropyl-alcohol']
-        assert [p.key for p in stats.toxic_options(2023)] == ['cancer', 'chronic', 'benzene']
+        assert keys == ['cancer', 'chronic', 'acute', 'diesel-pm', 'benzene', 'isopropyl-alcohol']
+        assert [p.key for p in stats.toxic_options(2023)] == ['cancer', 'chronic', 'acute', 'benzene']
 
     def test_query_drops_the_toxics_default(self):
         assert scope(toxics=1).query() == '?toxics=1'
@@ -109,12 +117,15 @@ class TotalsAndRanksTests(StatsTestCase):
     def test_county_scope(self):
         assert stats.totals(scope(county='kern'))['nox'] == 100.0
 
+    def test_pm25_totals(self):
+        assert round(float(stats.totals(scope(year=2024, pollutant='pm25'))['pm25']), 6) == 15.9
+
     def test_ranks(self):
         assert stats.ranks(scope()) == {self.cement.pk: 1, self.plant.pk: 2}
 
     def test_ties_share_a_rank(self):
         EmissionsRecord.objects.filter(facility=self.plant, year=2024).update(nox=100)
-        assert stats.ranks(scope()) == {self.cement.pk: 1, self.plant.pk: 1}
+        assert stats.ranks(scope(pollutant='nox')) == {self.cement.pk: 1, self.plant.pk: 1}
 
     def test_facility_table_filters_and_sorts(self):
         names = [r.facility.name for r in stats.facility_table(scope())]
@@ -157,6 +168,11 @@ class TotalsAndRanksTests(StatsTestCase):
         total = 2.0 * 0.005706666666666667 + 10 * 0.003424 + 0.5 * 0.005706666666666667
         assert abs(shares[self.cement.pk] - 0.03424 / total) < 1e-9
 
+    def test_acute_measure(self):
+        shares = dict(stats.values(scope(toxics=1, pollutant='acute', minor=1)))
+        assert shares[self.plant.pk] > 0
+        assert abs(sum(v for v in shares.values() if v) - 1.0) < 1e-9
+
     def test_precursor_is_not_a_toxic(self):
         # Ammonia has weights 0 and kind precursor: 100 lbs of it move nothing.
         ToxicPollutant.objects.filter(carb_id='7664417').update(cancer_weight=5.0)
@@ -175,7 +191,7 @@ class TotalsAndRanksTests(StatsTestCase):
 
 class BreakdownTests(StatsTestCase):
     def test_sector_breakdown(self):
-        rows = stats.sector_breakdown(scope())
+        rows = stats.sector_breakdown(scope(pollutant='nox'))
         assert rows[0]['sector'] == Facility.Sector.CEMENT_MINERALS
         assert rows[0]['value'] == 100.0
         assert round(rows[0]['share'], 3) == round(100 / 106, 3)
@@ -186,16 +202,16 @@ class BreakdownTests(StatsTestCase):
         assert {row['county'] for row in rows} == {self.fresno, self.kern}
 
     def test_county_breakdown_for_a_sector(self):
-        rows = stats.county_breakdown(scope(), sector='glass')
+        rows = stats.county_breakdown(scope(pollutant='nox'), sector='glass')
         assert [(row['county'], row['value']) for row in rows] == [(self.fresno, 6.0)]
 
     def test_by_year(self):
-        assert stats.by_year(scope()) == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 106.0}]
-        assert stats.by_year(scope(), facility=self.plant) == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 6.0}]
-        assert stats.by_year(scope(), sector='cement-minerals') == [{'year': 2024, 'value': 100.0}]
+        assert stats.by_year(scope(pollutant='nox')) == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 106.0}]
+        assert stats.by_year(scope(pollutant='nox'), facility=self.plant) == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 6.0}]
+        assert stats.by_year(scope(pollutant='nox'), sector='cement-minerals') == [{'year': 2024, 'value': 100.0}]
 
     def test_sector_trends(self):
-        trends = stats.sector_trends(scope())
+        trends = stats.sector_trends(scope(pollutant='nox'))
         assert trends['glass'] == [{'year': 2023, 'value': 3.0}, {'year': 2024, 'value': 6.0}]
 
     def test_by_year_and_breakdowns_for_a_weighted_measure(self):
@@ -231,7 +247,7 @@ class CountyContextTests(StatsTestCase):
         self.inventory(self.fresno, 'stationary', 0.1)
         self.inventory(self.fresno, 'mobile', 0.9)
         self.inventory(self.kern, 'stationary', 1.0)
-        context = stats.county_context(scope())
+        context = stats.county_context(scope(pollutant='nox'))
         assert round(context['total'], 6) == 2.0 * 365
         parts = {part['source_type']: part for part in context['parts']}
         assert round(parts['stationary']['tons'], 6) == round(1.1 * 365, 6)
@@ -243,7 +259,7 @@ class CountyContextTests(StatsTestCase):
     def test_county_scope_uses_that_county_only(self):
         self.inventory(self.fresno, 'stationary', 0.1)
         self.inventory(self.kern, 'stationary', 1.0)
-        assert round(stats.county_context(scope(county='kern'))['total'], 6) == 365.0
+        assert round(stats.county_context(scope(pollutant='nox', county='kern'))['total'], 6) == 365.0
 
     def test_none_for_toxics_or_missing_years(self):
         self.inventory(self.fresno, 'stationary', 0.1)
@@ -257,22 +273,23 @@ class TrendChartDataTests(StatsTestCase):
     def test_context_trend_is_the_facilities_share_by_year(self):
         for year, nox in ((2023, 1.0), (2024, 2.0)):
             CountyInventory.objects.create(county=self.fresno, year=year, inventory=cepam.INVENTORY, source_type='mobile', eic='723', nox=nox)
-        rows = stats.county_context_trend(scope(county='fresno'))
+        rows = stats.county_context_trend(scope(pollutant='nox', county='fresno'))
         assert [row['year'] for row in rows] == [2023, 2024]
         for row in rows:
             assert round(row['share'], 6) == round(row['facilities'] / row['total'], 6)
         assert round(rows[1]['total'], 6) == 2.0 * 365
         # Valley-wide (no county), toxics and ammonia: no line.
-        assert stats.county_context_trend(scope()) == []
+        assert stats.county_context_trend(scope(pollutant='nox')) == []
         assert stats.county_context_trend(scope(county='fresno', toxics=1)) == []
 
     def test_sector_stack_keeps_the_largest_then_the_rest(self):
-        stack = stats.sector_stack(scope())
+        # NOx, which the fixture has for two years (PM2.5 has one, and a stack needs two).
+        stack = stats.sector_stack(scope(pollutant='nox'))
         assert stack['years'] == sorted(stack['years']) and len(stack['years']) >= 2
         labels = [row['label'] for row in stack['series']]
         assert len(stack['series']) <= stats.STACK_SECTORS + 1
         # Every year's parts add up to that year's total.
-        totals = {row['year']: row['value'] for row in stats.by_year(scope())}
+        totals = {row['year']: row['value'] for row in stats.by_year(scope(pollutant='nox'))}
         for i, year in enumerate(stack['years']):
             assert round(sum(row['values'][i] for row in stack['series']), 6) == round(totals[year], 6)
         assert labels[0]  # largest first, by name
@@ -286,6 +303,12 @@ class FacilityDetailStatsTests(StatsTestCase):
         assert (rows['nox']['sector_rank'], rows['nox']['sector_count']) == (1, 1)
         assert rows['nox']['county_share'] == 1.0
         assert rows['rog']['value'] is None
+
+    def test_null_pm25_is_unreported(self):
+        # TEST GAS STATION's 2024 record has pm25 null: it is unreported, not ranked as 0
+        rows = {row['pollutant'].key: row for row in stats.facility_ranks(self.gas, 2024)}
+        assert rows['pm25']['value'] is None
+        assert (rows['pm25']['county_rank'], rows['pm25']['sector_rank'], rows['pm25']['county_share']) == (None, None, None)
 
     def test_facility_toxics_rows(self):
         rows = stats.facility_toxics(self.plant, 2024)
@@ -327,7 +350,7 @@ class PrecursorTests(StatsTestCase):
     def test_nh3_is_a_criteria_side_pollutant_in_tons(self):
         assert NH3.key == 'nh3' and NH3.precursor and not NH3.toxic and not NH3.weighted
         assert NH3.unit == 'tons' and NH3.unit_label == 'tons/yr'
-        assert get_pollutant('nh3') is NH3 and PRECURSORS == [NH3]
+        assert POLLUTANTS['nh3'] is NH3 and PRECURSORS == [NH3]
         s = scope(pollutant='nh3')
         assert s.pollutant is NH3 and not s.toxics
         assert s.query() == '?pollutant=nh3'
@@ -340,7 +363,8 @@ class PrecursorTests(StatsTestCase):
         assert stats.totals(s)['value'] == 0.05
         assert stats.ranks(s) == {self.plant.pk: 1}
         assert [r.facility.name for r in stats.facility_table(s)] == ['TEST PLANT', 'TEST CEMENT']
-        assert stats.by_year(s, facility=self.plant) == [{'year': 2023, 'value': 0.0}, {'year': 2024, 'value': 0.05}]
+        # 2023 has no ammonia row at all: no data, not 0.
+        assert stats.by_year(s, facility=self.plant) == [{'year': 2024, 'value': 0.05}]
         sectors = {row['sector']: row['value'] for row in stats.sector_breakdown(s)}
         assert sectors['glass'] == 0.05 and sectors['cement-minerals'] == 0.0
 
@@ -351,7 +375,7 @@ class PrecursorTests(StatsTestCase):
 
     def test_facility_ranks_append_an_ammonia_row(self):
         rows = stats.facility_ranks(self.plant, 2024)
-        assert [row['pollutant'].key for row in rows] == ['nox', 'rog', 'pm', 'pm10', 'sox', 'co', 'tog', 'nh3']
+        assert [row['pollutant'].key for row in rows] == ['pm25', 'nox', 'rog', 'pm', 'pm10', 'sox', 'co', 'tog', 'nh3']
         nh3 = rows[-1]
         assert nh3['value'] == 0.05 and (nh3['county_rank'], nh3['county_count']) == (1, 1)
         assert (nh3['sector_rank'], nh3['sector_count']) == (1, 1) and nh3['county_share'] == 1.0
@@ -407,3 +431,78 @@ class DisplayCityTests(SimpleTestCase):
     def test_blank_is_blank(self):
         assert stats.display_city('') == ''
         assert stats.display_city(None) == ''
+
+
+class ExplicitPollutantTests(StatsTestCase):
+    def test_a_named_default_stays_in_links(self):
+        assert scope(pollutant='pm25').query() == '?pollutant=pm25'
+        assert scope(pollutant='nox').query() == '?pollutant=nox'
+        assert scope(pollutant='pm25', year=2023, county='fresno').query() == '?year=2023&county=fresno&pollutant=pm25'
+
+    def test_an_unnamed_default_is_still_left_out(self):
+        assert scope().query() == ''
+        assert scope(pollutant='bogus').query() == ''
+        # 2023 has no PM2.5, so its default is NOx: no pollutant in the link, just the year.
+        assert scope(year=2023).query() == '?year=2023'
+
+    def test_changing_only_the_year_keeps_what_the_user_picked(self):
+        # A user on 2024 who picked NOx: the 2023 link must say so, or 2023's default (also NOx here) hides it
+        # and, in a year with PM2.5, the default would swap it to PM2.5.
+        picked = scope(pollutant='nox')
+        assert picked.query(year=2023) == '?year=2023&pollutant=nox'
+        picked_pm25 = scope(year=2023, pollutant='pm25')
+        assert 'pollutant=pm25' in picked_pm25.query(year=2024)
+
+    def test_a_named_toxic_is_kept(self):
+        assert scope(toxics=1, pollutant='cancer').query() == '?pollutant=cancer&toxics=1'
+        assert scope(toxics=1).query() == '?toxics=1'
+
+    def test_resolve_scope_records_it(self):
+        assert scope(pollutant='pm25').explicit and not scope().explicit and not scope(pollutant='bogus').explicit
+
+
+class NoEstimateYearTests(StatsTestCase):
+    """A year where every record is NULL (CARB has no PM2.5 for it) is no data, not zero."""
+
+    def test_by_year_leaves_out_a_year_with_no_value(self):
+        pm25 = [row['year'] for row in stats.by_year(scope(pollutant='pm25'))]
+        assert 2024 in pm25 and 2023 not in pm25
+        assert 2023 in [row['year'] for row in stats.by_year(scope(pollutant='nox'))]
+        assert 2023 not in [row['year'] for row in stats.by_year(scope(pollutant='pm25'), facility=self.plant)]
+
+    def test_sector_trends_leave_out_a_year_with_no_value(self):
+        trends = stats.sector_trends(scope(pollutant='pm25'))
+        assert trends and all(row['year'] != 2023 for points in trends.values() for row in points)
+
+    def test_the_change_sentence_does_not_say_down_100_percent(self):
+        from camp.apps.emissions.templatetags.emissions_explorer import year_change
+
+        assert year_change(stats.by_year(scope(pollutant='pm25')), 2024) == ''
+        assert year_change([{'year': 2023, 'value': None}, {'year': 2024, 'value': 3.0}], 2024) == ''
+        assert year_change([{'year': 2023, 'value': 4.0}, {'year': 2024, 'value': 3.0}], 2024) == 'down 25% from 2023'
+
+
+class PublishedThroughTests(TestCase):
+    fixtures = ['regions.yaml', 'emissions.yaml']
+
+    def setUp(self):
+        cache.clear()
+        # A new year whose crawl is under way: some PM2.5 already.
+        EmissionsRecord.objects.create(facility=Facility.objects.get(name='TEST PLANT'), year=2025, pm25=Decimal('1.0'))
+
+    def test_a_year_after_the_last_finished_crawl_stays_on_nox(self):
+        publish_pm25('a24_cei_facems_geoid', last_year=2024)
+        cache.clear()
+        assert stats.default_criteria(2024) == 'pm25'
+        assert stats.default_criteria(2025) == 'nox'
+
+    def test_the_next_finished_crawl_covers_the_new_year(self):
+        publish_pm25('a24_cei_facems_geoid', last_year=2024)
+        publish_pm25('a25_cei_facems_geoid', last_year=2025)
+        cache.clear()
+        assert stats.default_criteria(2024) == 'pm25' and stats.default_criteria(2025) == 'pm25'
+
+    def test_a_complete_import_without_last_year_covers_no_year(self):
+        SourceImport.objects.create(source='pollution-map', version='a24', notes={'complete': True})
+        cache.clear()
+        assert stats.default_criteria(2024) == 'nox'

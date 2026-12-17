@@ -149,6 +149,11 @@ class Facility(TimeStampedModel):
     point = models.PointField(_('Point'), null=True, blank=True)
     point_source = models.CharField(_('Point source'), max_length=16, choices=PointSource.choices, blank=True, default='')
 
+    # The Pollution Mapping Tool report (release) last fetched for this
+    # facility, written in the same transaction as its values: the import's
+    # resume marker.
+    pollution_map_report = models.CharField(_('Pollution map report fetched'), max_length=32, blank=True, default='')
+
     class Meta:
         unique_together = [('county_code', 'air_district', 'facid')]
         verbose_name_plural = 'facilities'
@@ -220,7 +225,10 @@ class EmissionsRecord(TimeStampedModel):
     year = models.IntegerField(_('Year'))
 
     # Criteria pollutants (tons/yr). CARB's PMT column is total particulate
-    # matter; CEIDARS has no facility-level PM2.5.
+    # matter. pm25 is CARB's Pollution Mapping Tool estimate from total PM
+    # (size profiles per source type), filled by import_pollution_map. The
+    # three carb_*_score columns are CARB's risk scores from the same
+    # response, kept only for the import audit's rank agreement and never shown.
     tog = models.DecimalField(_('Total organic gases (tons/yr)'), max_digits=25, decimal_places=15, null=True, blank=True)
     rog = models.DecimalField(_('Reactive organic gases (tons/yr)'), max_digits=25, decimal_places=15, null=True, blank=True)
     co = models.DecimalField(_('Carbon monoxide (tons/yr)'), max_digits=25, decimal_places=15, null=True, blank=True)
@@ -228,6 +236,10 @@ class EmissionsRecord(TimeStampedModel):
     sox = models.DecimalField(_('Sulfur oxides (tons/yr)'), max_digits=25, decimal_places=15, null=True, blank=True)
     pm = models.DecimalField(_('Total PM (tons/yr)'), max_digits=25, decimal_places=15, null=True, blank=True)
     pm10 = models.DecimalField(_('PM10 (tons/yr)'), max_digits=25, decimal_places=15, null=True, blank=True)
+    pm25 = models.DecimalField(_('PM2.5 (tons/yr)'), max_digits=25, decimal_places=15, null=True, blank=True)
+    carb_cancer_score = models.FloatField(_("CARB cancer score (audit only)"), null=True, blank=True)
+    carb_chronic_score = models.FloatField(_("CARB chronic score (audit only)"), null=True, blank=True)
+    carb_acute_score = models.FloatField(_("CARB acute score (audit only)"), null=True, blank=True)
 
     # Toxics summary from CARB's AB 2588 Hot Spots program. Set for most SJV
     # facilities (2024: total_score for 4,638, hra for 184, chindex for 158,

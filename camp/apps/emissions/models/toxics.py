@@ -20,7 +20,7 @@ PRECURSOR_IDS = frozenset({'7664417'})
 # would count the components twice.
 UNWEIGHTED_IDS = frozenset({'1150'})
 # The toxics picker's own keys; a pollutant slug can't be one of them.
-RESERVED_SLUGS = frozenset({'cancer', 'chronic'})
+RESERVED_SLUGS = frozenset({'cancer', 'chronic', 'acute'})
 
 
 class ToxicPollutant(models.Model):

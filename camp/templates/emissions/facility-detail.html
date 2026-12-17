@@ -43,11 +43,16 @@ so a per-chemical change rarely says anything.
     <div class="level-item has-text-centered"><div>
         <p class="heading">{{ pollutant.name }}, {{ shown_year }}</p>
         {% if headline %}
-        <p class="title">{{ headline.value|amount:headline.pollutant }}{% if not headline.pollutant.weighted %} <span class="is-size-5">{{ headline.pollutant.unit_label }}</span>{% endif %}</p>
+        <p class="title">{{ headline.value|record_amount:headline.pollutant }}{% if not headline.pollutant.weighted %} <span class="is-size-5">{{ headline.pollutant.unit_label }}</span>{% endif %}</p>
         <p class="stat-note">{% if headline.county_rank %}#{{ headline.county_rank|intcomma }} of {{ headline.county_count|intcomma }} in {{ facility.county.name }}{% endif %}</p>
+        {% else %}
+        {% if pollutant.key == 'pm25' %}
+        <p class="title has-text-grey-light is-size-4">No CARB estimate</p>
+        <p class="stat-note">for {{ shown_year }}</p>
         {% else %}
         <p class="title has-text-grey-light">None</p>
         <p class="stat-note">not reported</p>
+        {% endif %}
         {% endif %}
     </div></div>
     {% if top_toxic %}
@@ -109,7 +114,7 @@ so a per-chemical change rarely says anything.
                 {% for row in ranks %}
                 <tr{% if row.pollutant.key == pollutant.key %} class="is-selected-row"{% endif %}>
                     <td class="cell-name"><a href="{% qs_replace pollutant=row.pollutant.key toxics=None %}">{{ row.pollutant.label }}</a>{% if row.pollutant.label != row.pollutant.name %} <span class="has-text-grey is-size-7">{{ row.pollutant.name }}</span>{% endif %}</td>
-                    <td class="has-text-right cell-value"{% if row.value is not None %} data-unit="{{ row.pollutant.unit_label }}"{% endif %}>{{ row.value|amount:row.pollutant }}</td>
+                    <td class="has-text-right cell-value"{% if row.value is not None %} data-unit="{{ row.pollutant.unit_label }}"{% endif %}>{{ row.value|record_amount:row.pollutant }}</td>
                     <td class="cell-meta{% if not row.county_rank %} is-none{% endif %}" data-label="County rank">{% if row.county_rank %}#{{ row.county_rank|intcomma }} <span class="has-text-grey is-size-7">of {{ row.county_count|intcomma }}</span>{% else %}—{% endif %}</td>
                     <td class="cell-meta{% if not row.sector_rank %} is-none{% endif %}" data-label="Sector rank">{% if row.sector_rank %}#{{ row.sector_rank|intcomma }} <span class="has-text-grey is-size-7">of {{ row.sector_count|intcomma }}</span>{% else %}—{% endif %}</td>
                     <td class="has-text-right cell-meta{% if row.county_share is None %} is-none{% endif %}" data-label="Share of county">{{ row.county_share|percent }}</td>
@@ -123,6 +128,7 @@ so a per-chemical change rarely says anything.
         <p class="has-text-grey">No criteria pollutants reported in {{ shown_year }}.</p>
         {% endif %}
         {% if unreported %}<p class="has-text-grey is-size-7">Not reported in {{ shown_year }}: {% for unreported_pollutant in unreported %}{{ unreported_pollutant.label }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+        {% if no_pm25_estimate %}<p class="has-text-grey is-size-7">No CARB estimate of PM2.5 for {{ shown_year }}.</p>{% endif %}
     </div>
     {% if show_trend or changes %}
     <div class="column">

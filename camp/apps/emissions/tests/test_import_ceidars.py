@@ -146,6 +146,16 @@ class ImportCeidarsTests(TestCase):
         assert Facility.objects.count() == 2
         assert EmissionsRecord.objects.count() == 2
 
+    def test_a_new_record_unmarks_the_facility_for_the_pm25_crawl(self):
+        self.run_import(county='fresno', year=2023)
+        Facility.objects.update(pollution_map_report='a24_cei_facems_geoid')
+        # Re-running a year it already holds leaves the mark alone ...
+        self.run_import(county='fresno', year=2023)
+        assert Facility.objects.get(county_code=10, facid=1).pollution_map_report == 'a24_cei_facems_geoid'
+        # ... a new year's record clears it, so the bare crawl command fetches the facility again.
+        self.run_import(county='fresno', year=2024)
+        assert Facility.objects.get(county_code=10, facid=1).pollution_map_report == ''
+
     def test_older_year_does_not_overwrite_newer_metadata(self):
         self.run_import(county='fresno', year=2024)
         older = {10: FRESNO_CRITERIA.replace('TEST FACILITY A', 'OLD NAME')}

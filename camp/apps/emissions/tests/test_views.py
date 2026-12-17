@@ -1,4 +1,5 @@
 import csv
+import html
 import io
 import re
 
@@ -14,6 +15,7 @@ from django.urls import reverse
 
 from camp.apps.emissions import cepam, stats, views
 from camp.apps.emissions.models import CountyInventory, EmissionsRecord, Facility, ToxicPollutant
+from camp.apps.emissions.tests import publish_pm25
 from camp.apps.regions.models import Region
 
 
@@ -32,6 +34,7 @@ class ViewTestCase(TestCase):
 
     def setUp(self):
         cache.clear()
+        publish_pm25()
         self.plant = Facility.objects.get(name='TEST PLANT')
         self.cement = Facility.objects.get(name='TEST CEMENT')
 
@@ -42,6 +45,30 @@ class ViewTestCase(TestCase):
 
 
 class HomeTests(ViewTestCase):
+    def test_home_defaults_to_pm25(self):
+        response = self.get('home')
+        assert response.context['scope'].pollutant.key == 'pm25'
+
+    def test_a_year_without_pm25_defaults_to_nox(self):
+        # The fixture's 2023 records carry no PM2.5 (the crawl hasn't filled it).
+        assert self.get('home', params={'year': 2023}).context['scope'].pollutant.key == 'nox'
+        assert self.get('home', params={'year': 2023, 'pollutant': 'bogus'}).context['scope'].pollutant.key == 'nox'
+
+    def test_the_year_menu_keeps_a_named_pollutant(self):
+        content = self.get('home', params={'pollutant': 'pm25'}).content.decode()
+        menu = content[content.index('explorer-scope-years'):]
+        menu = menu[:menu.index('</div>')]
+        assert 'pollutant=pm25' in html.unescape(menu) and 'year=2023' in html.unescape(menu)
+
+    def test_an_explicit_pm25_is_honoured_without_data(self):
+        assert self.get('home', params={'year': 2023, 'pollutant': 'pm25'}).context['scope'].pollutant.key == 'pm25'
+
+    def test_the_default_is_checked_once_per_year(self):
+        stats.default_criteria(2024)
+        with CaptureQueriesContext(connection) as queries:
+            assert stats.default_criteria(2024) == 'pm25'
+        assert len(queries) == 0
+
     def test_the_stats_row_is_derived_not_counts(self):
         # The entry cards carry the counts; the stats row the total, its change, and its concentration.
         content = self.get('home').content.decode()
@@ -68,7 +95,7 @@ class HomeTests(ViewTestCase):
         fresno = Region.objects.get(type=Region.Type.COUNTY, slug='fresno')
         CountyInventory.objects.create(county=fresno, year=2024, inventory=cepam.INVENTORY,
                                        source_type='mobile', eic='723', nox=1.0)
-        response = self.get('home', params={'county': 'fresno'})
+        response = self.get('home', params={'county': 'fresno', 'pollutant': 'nox'})
         assert 'CARB estimates all sources' in response.content.decode()
 
     def test_no_context_bar_without_estimates(self):
@@ -93,7 +120,7 @@ class HomeTests(ViewTestCase):
         assert 'entry-card' in content and 'Pick your area to see its schools' in content
 
     def test_county_table_and_map(self):
-        response = self.get('home')
+        response = self.get('home', params={'pollutant': 'nox'})
         rows = response.context['county_rows']
         kern = Region.objects.get(type=Region.Type.COUNTY, slug='kern')
         fresno = Region.objects.get(type=Region.Type.COUNTY, slug='fresno')
@@ -106,7 +133,7 @@ class HomeTests(ViewTestCase):
         assert all(row['value'] == 0 and row['color'] == '#f0f0f0' for row in rows[2:])
         content = response.content.decode()
         assert f'data-county="{kern.sqid}"' in content
-        assert f'href="{kern.get_emissions_url()}">Kern</a>' in content
+        assert f'href="{kern.get_emissions_url()}?pollutant=nox">Kern</a>' in content
         assert 'class="county-map"' in content
 
     def test_county_links_keep_the_scope_but_not_the_county(self):
@@ -115,7 +142,7 @@ class HomeTests(ViewTestCase):
         assert f'href="{kern.get_emissions_url()}?year=2023">Kern</a>' in content
 
     def test_biggest_movers(self):
-        movers = self.get('home').context['movers']
+        movers = self.get('home', params={'pollutant': 'nox'}).context['movers']
         assert (movers['year_from'], movers['year_to']) == (2023, 2024)
         rising, falling = movers['groups']
         # TEST CEMENT is new to NOx in 2024 (no percentage); TEST PLANT doubled.
@@ -123,7 +150,7 @@ class HomeTests(ViewTestCase):
             (self.cement, 100, None), (self.plant, 3, 100),
         ]
         assert falling['rows'] == []
-        content = self.get('home').content.decode()
+        content = self.get('home', params={'pollutant': 'nox'}).content.decode()
         assert 'Biggest movers · 2023 to 2024' in content and 'Nothing fell.' in content
         assert '+100</td>' in content and '>new</td>' in content and '+100%' in content
 
@@ -267,7 +294,8 @@ class FacilityDetailTests(ViewTestCase):
 
 class SectorTests(ViewTestCase):
     def test_list(self):
-        content = self.get('sector-list').content.decode()
+        # NOx has two years in the fixture, enough for a sparkline (PM2.5 has one).
+        content = self.get('sector-list', params={'pollutant': 'nox'}).content.decode()
         assert 'Cement, concrete &amp; minerals' in content
         assert '<svg class="sparkline"' in content
 
@@ -282,6 +310,12 @@ class SectorTests(ViewTestCase):
 
 
 class AboutTests(ViewTestCase):
+    def test_about_explains_pm25(self):
+        html = self.client.get(reverse('emissions:about')).content.decode()
+        assert "CARB's estimate for each facility, from its total PM" in html
+        assert "doesn't report PM2.5 by facility" not in html
+        assert 'rounds these estimates to a thousandth of a ton' in html
+
     def test_about(self):
         content = self.get('about').content.decode()
         assert 'Total PM' in content
@@ -289,6 +323,7 @@ class AboutTests(ViewTestCase):
         assert 'id="carb-estimates"' in content
         assert 'id="minor-sources"' in content
         assert 'id="weighted-toxics"' in content and 'Consolidated Table' in content
+        assert 'acute reference exposure levels' in content
 
 
 class MapTests(ViewTestCase):
@@ -313,6 +348,13 @@ class MapTests(ViewTestCase):
         # The options dropdown is named as on the pesticides maps.
         assert '<span class="map-toolbar-label">Tweaks</span>' in content
         assert 'fa-flask-gear' in content
+
+    def test_the_map_query_names_the_resolved_pollutant(self):
+        # scope.params() leaves a default out, so the map's data URLs must say which pollutant the page shows.
+        content = self.get('map').content.decode()
+        assert parse_qs(html.unescape(map_data(content, 'query')))['pollutant'] == ['pm25']
+        content = self.get('map', params={'year': 2023}).content.decode()
+        assert parse_qs(html.unescape(map_data(content, 'query')))['pollutant'] == ['nox']
 
     def test_map_page_search_narrows_the_facilities(self):
         content = self.get('map', params={'q': 'cement'}).content.decode()
@@ -435,6 +477,8 @@ class ToxicsPagesTests(ViewTestCase):
     def test_picker_lists_weighted_measures_then_toxics(self):
         content = self.get('home', params={'toxics': 1}).content.decode()
         assert content.index('pollutant=chronic') < content.index('pollutant=diesel-pm') < content.index('pollutant=benzene')
+        assert content.index('pollutant=chronic') < content.index('pollutant=acute') < content.index('pollutant=diesel-pm')
+        assert content.index('pollutant=acute') < content.index('dropdown-divider', content.index('pollutant=acute')) < content.index('pollutant=diesel-pm')
         assert 'pollutant=ammonia' not in content
         assert '<span class="explorer-scope-label">Cancer-weighted</span>' in content
 

@@ -59,6 +59,21 @@ def amount(value, pollutant):
 
 
 @register.filter
+def record_amount(value, pollutant):
+    """
+    amount() for one facility record's own value, never an aggregate. CARB
+    rounds PM2.5 to 0.001 t, so a record's 0 is an estimate under that and
+    its NULL is no estimate; an aggregate's 0 only means nothing was summed.
+    """
+    if pollutant.key == 'pm25':
+        if value is None:
+            return 'No CARB estimate'
+        if float(value) == 0:
+            return 'under 0.001'
+    return amount(value, pollutant)
+
+
+@register.filter
 def signed_amount(value, pollutant):
     """amount() with its sign: '+1,456', '−8.2' (the movers board's change column)."""
     text = amount(abs(value), pollutant)
@@ -108,7 +123,7 @@ def sic_title(sic):
 
 
 def _change_sentence(by_year, year):
-    if year is None or year not in by_year or (year - 1) not in by_year or not by_year[year - 1]:
+    if year is None or by_year.get(year) is None or not by_year.get(year - 1):
         return ''
     pct = (by_year[year] - by_year[year - 1]) / by_year[year - 1] * 100
     if abs(pct) < 0.5:

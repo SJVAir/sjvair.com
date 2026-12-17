@@ -8,9 +8,10 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from camp.apps.emissions import areas, dairies, methane, wells
+from camp.apps.emissions import areas, dairies, methane, stats, wells
 from camp.apps.emissions.importers import carbonmapper
 from camp.apps.emissions.models import DairyHerd, Digester, EmissionsRecord, Facility, MethanePlume, MethaneSource, ToxicEmission, ToxicPollutant, Well
+from camp.apps.emissions.tests import publish_pm25
 from camp.apps.emissions.tests.test_areas import AROUND_PLANT, make
 from camp.apps.emissions.tests.test_carbonmapper import NEAR_BOTH, SAMPLE_PNG, plume_item, row
 from camp.apps.emissions.tests.test_dairies import IN_KERN, dairy_inventory, make_dairies, set_city
@@ -52,7 +53,7 @@ class FacilityListTests(TestCase):
         row = response.json()['data'][0]
         assert row['air_district'] == 'San Joaquin Valley APCD'
         assert row['emissions']['pm'] is not None
-        assert 'pm25' not in row['emissions']
+        assert float(row['emissions']['pm25']) == 0.9  # TEST PLANT's 2024 PM2.5
 
     def test_excludes_facilities_without_a_point(self):
         Facility.objects.filter(name='TEST PLANT').update(point=None)
@@ -112,6 +113,7 @@ class FacilityGeoJSONTests(TestCase):
 
     def setUp(self):
         cache.clear()
+        publish_pm25()
 
     def features(self, **params):
         response = self.client.get(reverse('api:v2:emissions:geojson'), params)
@@ -119,7 +121,7 @@ class FacilityGeoJSONTests(TestCase):
         return response.json()['features']
 
     def test_scope(self):
-        features = self.features()
+        features = self.features(pollutant='nox')
         assert [f['properties']['name'] for f in features] == ['TEST CEMENT', 'TEST PLANT']
         cement = features[0]
         assert cement['geometry'] == {'type': 'Point', 'coordinates': [-118.17, 35.05]}
@@ -142,8 +144,25 @@ class FacilityGeoJSONTests(TestCase):
         plant = [f for f in body['features'] if f['properties']['name'] == 'TEST PLANT'][0]
         assert plant['properties']['value'] == 2.0
 
+    def test_default_pollutant_is_pm25(self):
+        body = self.client.get(reverse('api:v2:emissions:geojson')).json()
+        assert body['properties']['pollutant'] == 'pm25'
+
+    def test_an_import_retires_the_cached_response(self):
+        url = reverse('api:v2:emissions:geojson')
+        assert self.client.get(url)['X-Cache-Status'] == 'MISS'
+        assert self.client.get(url)['X-Cache-Status'] == 'HIT'
+        stats.clear_caches()
+        assert self.client.get(url)['X-Cache-Status'] == 'MISS'
+
+    def test_default_pollutant_is_nox_for_a_year_without_pm25(self):
+        EmissionsRecord.objects.update(pm25=None)
+        cache.clear()
+        body = self.client.get(reverse('api:v2:emissions:geojson')).json()
+        assert body['properties']['pollutant'] == 'nox'
+
     def test_compare(self):
-        response = self.client.get(reverse('api:v2:emissions:geojson'), {'year': 2024, 'compare': 2023})
+        response = self.client.get(reverse('api:v2:emissions:geojson'), {'year': 2024, 'compare': 2023, 'pollutant': 'nox'})
         body = response.json()
         assert body['properties']['compare'] == 2023
         by_name = {f['properties']['name']: f['properties'] for f in body['features']}
@@ -159,7 +178,7 @@ class FacilityGeoJSONTests(TestCase):
             assert all('value_prev' not in f['properties'] for f in body['features'])
 
     def test_compare_with_a_sector_filter(self):
-        response = self.client.get(reverse('api:v2:emissions:geojson'), {'year': 2024, 'compare': 2023, 'sector': 'glass'})
+        response = self.client.get(reverse('api:v2:emissions:geojson'), {'year': 2024, 'compare': 2023, 'sector': 'glass', 'pollutant': 'nox'})
         body = response.json()
         assert [f['properties']['name'] for f in body['features']] == ['TEST PLANT']
         assert body['features'][0]['properties']['value_prev'] == 3.0
@@ -168,7 +187,7 @@ class FacilityGeoJSONTests(TestCase):
         # TEST CEMENT reported 0 NOx in 2023: too small a baseline for a
         # percent change to mean anything (stats.SMALL_BASELINE_FLOOR).
         EmissionsRecord.objects.create(facility=Facility.objects.get(name='TEST CEMENT'), year=2023, nox='0')
-        response = self.client.get(reverse('api:v2:emissions:geojson'), {'year': 2024, 'compare': 2023})
+        response = self.client.get(reverse('api:v2:emissions:geojson'), {'year': 2024, 'compare': 2023, 'pollutant': 'nox'})
         body = response.json()
         cement = [f for f in body['features'] if f['properties']['name'] == 'TEST CEMENT'][0]
         assert cement['properties']['value_prev'] is None
@@ -177,7 +196,7 @@ class FacilityGeoJSONTests(TestCase):
         # 0.5 tons NOx in 2023 is nonzero but still under the 1.0 ton/yr
         # floor (unlike the all-zero case above).
         EmissionsRecord.objects.create(facility=Facility.objects.get(name='TEST CEMENT'), year=2023, nox='0.5')
-        response = self.client.get(reverse('api:v2:emissions:geojson'), {'year': 2024, 'compare': 2023})
+        response = self.client.get(reverse('api:v2:emissions:geojson'), {'year': 2024, 'compare': 2023, 'pollutant': 'nox'})
         body = response.json()
         cement = [f for f in body['features'] if f['properties']['name'] == 'TEST CEMENT'][0]
         assert cement['properties']['value_prev'] is None
@@ -249,6 +268,7 @@ class AreaValuesEndpointTests(TestCase):
 
     def setUp(self):
         cache.clear()
+        publish_pm25()
 
     def test_county_values(self):
         response = self.client.get(reverse('api:v2:emissions:areas'), {'level': 'county', 'year': '2024'})
@@ -262,8 +282,28 @@ class AreaValuesEndpointTests(TestCase):
         assert self.client.get(reverse('api:v2:emissions:areas')).status_code == 400
         assert self.client.get(reverse('api:v2:emissions:areas'), {'level': 'mtrs'}).status_code == 400
 
+    def test_an_import_retires_the_cached_response(self):
+        url = reverse('api:v2:emissions:areas')
+        assert self.client.get(url, {'level': 'county'})['X-Cache-Status'] == 'MISS'
+        assert self.client.get(url, {'level': 'county'})['X-Cache-Status'] == 'HIT'
+        stats.clear_caches()
+        assert self.client.get(url, {'level': 'county'})['X-Cache-Status'] == 'MISS'
+
+    def test_the_body_names_the_year_and_pollutant_it_resolved(self):
+        url = reverse('api:v2:emissions:areas')
+        body = self.client.get(url, {'level': 'county'}).json()
+        assert (body['year'], body['pollutant']) == (2024, 'pm25')
+        body = self.client.get(url, {'level': 'county', 'year': 2023}).json()
+        assert (body['year'], body['pollutant']) == (2023, 'nox')
+
+    def test_default_pollutant_is_pm25(self):
+        url = reverse('api:v2:emissions:areas')
+        default = self.client.get(url, {'level': 'county'}).json()
+        assert default == self.client.get(url, {'level': 'county', 'pollutant': 'pm25'}).json()
+        assert default != self.client.get(url, {'level': 'county', 'pollutant': 'nox'}).json()
+
     def test_compare(self):
-        response = self.client.get(reverse('api:v2:emissions:areas'), {'level': 'county', 'year': '2024', 'compare': '2023'})
+        response = self.client.get(reverse('api:v2:emissions:areas'), {'level': 'county', 'year': '2024', 'compare': '2023', 'pollutant': 'nox'})
         data = response.json()
         assert data['compare'] == 2023
         fresno = Region.objects.get(type=Region.Type.COUNTY, slug='fresno')
@@ -277,7 +317,7 @@ class AreaValuesEndpointTests(TestCase):
         # Kern's compared-year (2023) NOx sum is 0 (TEST CEMENT has no 2023
         # record; TEST GAS STATION's does, but reports rog/tog, not nox) --
         # too small a baseline for a percent change to mean anything.
-        response = self.client.get(reverse('api:v2:emissions:areas'), {'level': 'county', 'year': '2024', 'compare': '2023'})
+        response = self.client.get(reverse('api:v2:emissions:areas'), {'level': 'county', 'year': '2024', 'compare': '2023', 'pollutant': 'nox'})
         data = response.json()
         kern = Region.objects.get(type=Region.Type.COUNTY, slug='kern')
         area = next(a for a in data['areas'] if a['id'] == kern.sqid)
@@ -287,7 +327,7 @@ class AreaValuesEndpointTests(TestCase):
     def test_compare_below_the_floor_with_a_nonzero_baseline(self):
         # 0.5 tons NOx in 2023 is nonzero but still under the 1.0 ton/yr floor.
         EmissionsRecord.objects.create(facility=Facility.objects.get(name='TEST CEMENT'), year=2023, nox='0.5')
-        response = self.client.get(reverse('api:v2:emissions:areas'), {'level': 'county', 'year': '2024', 'compare': '2023'})
+        response = self.client.get(reverse('api:v2:emissions:areas'), {'level': 'county', 'year': '2024', 'compare': '2023', 'pollutant': 'nox'})
         data = response.json()
         kern = Region.objects.get(type=Region.Type.COUNTY, slug='kern')
         area = next(a for a in data['areas'] if a['id'] == kern.sqid)
@@ -435,6 +475,14 @@ class DairyEndpointTests(TestCase):
         for params in ({'pollutant': 'nox'}, {'pollutant': 'benzene'}, {'measure': 'bogus'}):
             response = self.get('dairy-counties', params)
             assert response.status_code == 400 and 'error' in response.json(), params
+
+    def test_counties_accept_pm25(self):
+        dairy_inventory(self.fresno, rog=2.0)
+        response = self.get('dairy-counties', {'year': 2023, 'pollutant': 'pm25'})
+        assert response.status_code == 200
+        assert response.json()['pollutant'] == 'pm25'
+        # The 400 for a pollutant dairies don't report lists pm25 among the choices.
+        assert 'pm25' in self.get('dairy-counties', {'pollutant': 'nox'}).json()['error']
 
     def test_detail(self):
         DairyHerd.objects.filter(dairy=self.big, year=2023).update(milk_cows_ref_code='2a')

@@ -471,18 +471,26 @@ class FacilityDetail(ScopeMixin, vanilla.TemplateView):
         toxics_rows = stats.facility_toxics(facility, shown_year)
         weighted = [row for row in toxics_rows if row['has_cancer_value'] and row['share']]
         trend = stats.by_year(scope, facility=facility)
+
+        def reported(row):
+            # A value, or CARB's PM2.5 of 0 (its rounding of under 0.0005 t: an estimate, not a missing one).
+            return bool(row['value']) or (row['pollutant'].key == 'pm25' and row['value'] is not None)
+
+        no_pm25_estimate = any(row['pollutant'].key == 'pm25' and row['value'] is None for row in ranks)
         return super().get_context_data(
             facility=facility,
             # The stat row: the page's pollutant for this facility (its row
             # in the ranks table, None if it reported none) and its newest
             # greenhouse-gas report.
-            headline=next((row for row in ranks if row['pollutant'].key == scope.pollutant.key and row['value']), None),
+            headline=next((row for row in ranks if row['pollutant'].key == scope.pollutant.key and reported(row)), None),
             ghg_latest=ghg_card[0] if ghg_card else None,
             district=facility.air_district,
             shown_year=shown_year,
             # Pollutants it reported get a row; the rest are named in one line under the table.
-            ranks=[row for row in ranks if row['value']],
-            unreported=[row['pollutant'] for row in ranks if not row['value']],
+            ranks=[row for row in ranks if reported(row)],
+            # PM2.5 with no CARB estimate is its own line ("No CARB estimate"), not "not reported".
+            unreported=[row['pollutant'] for row in ranks if not reported(row) and row['pollutant'].key != 'pm25'],
+            no_pm25_estimate=no_pm25_estimate,
             trend=trend,
             # The trend chart only when the page's pollutant is a criteria one this facility has reported.
             show_trend=not scope.pollutant.toxic and any(point['value'] for point in trend),
@@ -823,6 +831,10 @@ def facility_map_config(scope, *, mode='full', highlight=None, sector=None, para
     opens framed on them instead of the whole Valley.
     """
     params = dict(params) if params is not None else scope.params()
+    # Always name the pollutant the page resolved (scope.params() leaves a
+    # default out), so the map can't draw one pollutant under another's legend.
+    if not scope.toxics:
+        params.setdefault('pollutant', scope.pollutant.key)
     if sector:
         params['sector'] = sector
     areas_kind = (areas_view or {}).get('kind', '')
@@ -900,6 +912,7 @@ def facility_map_config(scope, *, mode='full', highlight=None, sector=None, para
         'label': scope.pollutant.label,
         'name': scope.pollutant.name,
         'unit': scope.pollutant.unit,
+        'pollutant': scope.pollutant.key,
         'sector': sector or '',
         'sector_label': Facility.Sector(sector).label if sector else '',
         'level_options': [(level, label) for level, label in (
@@ -1436,7 +1449,7 @@ class AreaPage(FacilitiesTabMixin, OilGasTabMixin, MethaneTabMixin, ScopeMixin, 
     def area_scope(self):
         """The page's scope narrowed to its area, county-free (the page is the area)."""
         base = self.get_scope()
-        return stats.Scope(year=base.year, county=None, pollutant=base.pollutant, minor=base.minor, area=self.get_area())
+        return stats.Scope(year=base.year, county=None, pollutant=base.pollutant, minor=base.minor, area=self.get_area(), explicit=base.explicit)
 
     def area_filters(self):
         """The Facilities tab's filters: the facility list's, less its region (the page is the area)."""
@@ -1486,7 +1499,7 @@ class AreaPage(FacilitiesTabMixin, OilGasTabMixin, MethaneTabMixin, ScopeMixin, 
         totals = stats.totals(scope)
         total = totals['value'] or 0
         county = self.get_county()
-        county_scope = stats.Scope(year=base.year, county=county, pollutant=base.pollutant, minor=base.minor)
+        county_scope = stats.Scope(year=base.year, county=county, pollutant=base.pollutant, minor=base.minor, explicit=base.explicit)
         # No share of the county past the boundary (?buffer=): the band can reach into another county.
         county_total = stats.totals(county_scope)['value'] if county and tab in ('overview', 'facilities') and not getattr(area, 'buffer', 0) else None
         if tab == 'facilities':
@@ -1709,6 +1722,7 @@ class RegionPage(RegionLookupMixin, AreaPage):
         extra['buffer_note'] = self.buffer_note()
         county_scope = stats.Scope(
             year=self.get_scope().year, county=region, pollutant=self.get_scope().pollutant, minor=self.get_scope().minor,
+            explicit=self.get_scope().explicit,
         ) if region.type == Region.Type.COUNTY and tab == 'overview' else None
         return super().get_context_data(
             # `name` is the plain heading (h1); `title` (the <title> tag and

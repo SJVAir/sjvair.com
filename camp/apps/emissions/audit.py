@@ -13,6 +13,8 @@ from django.db.models import Count
 from django.utils import timezone
 
 from camp.apps.emissions import cepam, locations
+from camp.apps.emissions.importers import pollution_map as pollution_map_importer
+from camp.apps.emissions.management.commands.import_pollution_map import MAX_FAILED
 from camp.apps.emissions.models import (
     AirComplianceFacility, CountyInventory, CountyNEI, Dairy, DairyHerd, DigesterGrant, EmissionsRecord, Facility,
     GHGReport, MethanePlume, MethaneSource, SourceImport, ToxicEmission, ToxicPollutant, Well,
@@ -20,12 +22,24 @@ from camp.apps.emissions.models import (
 from camp.apps.regions.models import Region
 from camp.utils.importaudit import MISSING, NEEDED, OK, PARTIAL, STALE, Step
 
+# How many failed facilities the pollution map step names.
+FAILED_LISTED = 10
+
 # The years each yearly import should cover (the deploy notes' runs).
 CEIDARS_YEARS = range(2018, 2025)
 CEPAM_YEARS = range(2018, 2025)
 GHGRP_YEARS = range(2018, 2024)  # GHGRP's newest published year is 2023.
 MRR_YEARS = (2024,)  # The workbook importers/mrr.py downloads.
 NEI_YEARS = (2023,)  # The release importers/nei.py downloads.
+
+# CARB's cancer/chronic/acute scores against our weighted toxics: below this
+# Spearman rho, over at least this many facilities, our weights are suspect.
+RANK_AGREEMENT_FLOOR = 0.7
+RANK_AGREEMENT_MIN_PAIRS = 10
+
+# More than this share of import_pollution_map's answers for a release empty (header only) looks like CARB
+# answering empty in error rather than facilities it doesn't hold.
+EMPTY_WARN_SHARE = 0.05
 
 # The scheduled imports (tasks.py) and how old their newest run can be before
 # it's flagged: twice the schedule, so one missed run doesn't cry wolf.
@@ -111,6 +125,100 @@ def points_to_clear():
             if not locations.is_geocodable(facility.address)
         )
     return cleared
+
+
+def _pollution_map_report():
+    """The newest release named on a facility mark (so a stopped run on a newer one counts), else the newest stamp's, else None."""
+    stamp = _stamp(pollution_map_importer.SOURCE)
+    report = pollution_map_importer.newest_marked_report()
+    if report is None and stamp:
+        report = (stamp.notes or {}).get('report') or stamp.version
+    return stamp, report or None
+
+
+def _pollution_map_fix(report):
+    """The bare command fetches facilities not yet done for `report` (failed ones too); once every one is, only --refresh fetches anything."""
+    done = pollution_map_importer.done_marks(report) if report else []
+    unfetched = pollution_map_importer.fetchable(Facility.objects.exclude(pollution_map_report__in=done)).exists()
+    return 'python manage.py import_pollution_map' if unfetched else 'python manage.py import_pollution_map --refresh'
+
+
+def pollution_map():
+    """
+    import_pollution_map's progress on the newest release, from the facility marks (`R` rows, `empty:R`,
+    `failed:R`, else not fetched): OK once a complete run is stamped, nothing is unfetched, at most
+    MAX_FAILED failed and at most EMPTY_WARN_SHARE of the answers were empty.
+    """
+    command = 'import_pollution_map'
+    fix = 'python manage.py import_pollution_map'
+    stamp, report = _pollution_map_report()
+    fetchable = pollution_map_importer.fetchable(Facility.objects)
+    total = fetchable.count()
+    if not report:
+        return Step(command, MISSING, f'0/{total:,} facilities fetched for no release; {_stamped(stamp)}', fix)
+    marks = dict(fetchable.values_list('pollution_map_report').annotate(n=Count('pk')).values_list('pollution_map_report', 'n'))
+    rows = marks.get(report, 0)
+    empty = marks.get(pollution_map_importer.empty_mark(report), 0)
+    failed = marks.get(pollution_map_importer.failed_mark(report), 0)
+    unfetched = total - rows - empty - failed
+    found = (
+        f'{rows + empty:,}/{total:,} facilities fetched for {report} ({rows:,} with rows, {empty:,} empty), '
+        f'{failed:,} failed; {_stamped(stamp)}'
+    )
+    notes = []
+    if failed:
+        geoids = sorted(
+            pollution_map_importer.geoid(facility)
+            for facility in fetchable.filter(pollution_map_report=pollution_map_importer.failed_mark(report)).select_related('air_district')
+        )
+        shown = ', '.join(geoids[:FAILED_LISTED])
+        more = f', …and {len(geoids) - FAILED_LISTED:,} more' if len(geoids) > FAILED_LISTED else ''
+        notes.append(f'failed ({len(geoids):,}): {shown}{more}')
+    if not rows + empty:
+        return Step(command, MISSING, found, fix, notes=notes)
+    complete = SourceImport.objects.filter(
+        source=pollution_map_importer.SOURCE, version=report, notes__complete=True,
+    ).exists()
+    if unfetched or failed > MAX_FAILED or not complete:
+        if unfetched:
+            notes.insert(0, f'{unfetched:,} facilities not fetched yet; re-run to resume')
+        if failed > MAX_FAILED:
+            notes.insert(0, f'more than {MAX_FAILED} failed; re-run to retry them')
+        if not complete:
+            notes.append('no full run has finished for this release; run the bare command (no --limit or --facility)')
+        return Step(command, PARTIAL, found, fix, notes=notes)
+    if empty / (rows + empty) > EMPTY_WARN_SHARE:
+        notes.insert(0, (
+            f'{empty / (rows + empty):.0%} of the answers were empty (over {EMPTY_WARN_SHARE:.0%}): CARB may have answered '
+            f'empty in error; check a few at CARB and rerun with --refresh'
+        ))
+        return Step(command, NEEDED, found, 'python manage.py import_pollution_map --refresh', notes=notes)
+    return Step(command, OK, found, notes=notes)
+
+
+def _figure(rho):
+    return 'n/a' if rho is None else f'{rho:.2f}'
+
+
+def pollution_map_year(year):
+    """The year's PM2.5 coverage by county, and how well CARB's own scores rank facilities like our toxic weights do."""
+    counts = _by_county(EmissionsRecord.objects.filter(year=year, pm25__isnull=False), 'facility__county')
+    _, report = _pollution_map_report()
+    step = _county_step(f'  PM2.5 {year}', counts, 'records with PM2.5', _pollution_map_fix(report))
+    if step.status == MISSING:
+        return step
+    agreement = pollution_map_importer.year_agreement(year)
+    step.notes.append('rank agreement with CARB: ' + ', '.join(
+        f'{name} {_figure(rho)} over {n:,}' for name, (rho, n) in agreement.items()
+    ))
+    for name, column in (('cancer', 'CANC_SCORE'), ('chronic', 'CHRON_SCORE'), ('acute', 'ACUTE_SCORE')):
+        rho, n = agreement[name]
+        if rho is not None and n >= RANK_AGREEMENT_MIN_PAIRS and rho < RANK_AGREEMENT_FLOOR:
+            step.notes.append(
+                f"CARB's {column} ranks facilities unlike our {name} weights ({rho:.2f} < {RANK_AGREEMENT_FLOOR}): check ToxicPollutant.set_weights"
+            )
+            step.status = PARTIAL
+    return step
 
 
 def _scheduled(command, source, found, fix):
@@ -201,13 +309,16 @@ def nei(year):
 def audit():
     """
     Every import step, in the deploy notes' order: dyno A (health values,
-    CEIDARS by year with its toxics crawl, the point cleanup, ICIS-Air,
+    CEIDARS by year with its toxics crawl, the point cleanup, the pollution
+    map's PM2.5 and its by-year coverage, ICIS-Air,
     GHGRP, MRR), then dyno B (CEPAM, CADD, DDRDP, wells, Carbon Mapper, NEI).
     """
     steps = [health_values()]
     for year in sorted(CEIDARS_YEARS, reverse=True):
         steps += [ceidars(year), ceidars_toxics(year)]
-    steps += [facility_points(), icis_air()]
+    steps += [facility_points(), pollution_map()]
+    steps += [pollution_map_year(year) for year in sorted(CEIDARS_YEARS, reverse=True)]
+    steps += [icis_air()]
     steps += [ghg(GHGReport.Program.GHGRP, year) for year in GHGRP_YEARS]
     steps += [ghg(GHGReport.Program.MRR, year) for year in MRR_YEARS]
     steps += [cepam_year(year) for year in CEPAM_YEARS]

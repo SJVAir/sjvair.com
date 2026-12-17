@@ -5,7 +5,7 @@ About 6,500 facilities x 15 years, so everything is computed per request from
 EmissionsRecord and ToxicEmission and cached per scope for a day; no rollup
 tables. Values are tons/yr (CEIDARS) for criteria pollutants, tons/yr for
 ammonia (a precursor, from ToxicEmission pounds ÷ 2,000), lbs/yr for one
-toxic, and a share of the Valley total for the two weighted measures;
+toxic, and a share of the Valley total for the weighted measures;
 Pollutant.display() is a passthrough that exists so callers don't need to
 care which.
 """
@@ -25,18 +25,22 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce, Lower
 
 from camp.apps.emissions import cepam
-from camp.apps.emissions.models import MINOR_SOURCE_SIC_CODES, CountyInventory, EmissionsRecord, Facility, ToxicEmission, ToxicPollutant
+from camp.apps.emissions.models import (
+    MINOR_SOURCE_SIC_CODES, CountyInventory, EmissionsRecord, Facility, SourceImport, ToxicEmission, ToxicPollutant,
+)
 from camp.apps.emissions.pollutants import (
-    CRITERIA, DEFAULT_CRITERIA, DEFAULT_TOXIC, LBS_PER_TON, LEGACY_TOXIC_KEYS, NH3, POLLUTANTS, PRECURSORS, WEIGHTED, Pollutant,
-    get_pollutant, toxic_pollutant,
+    CRITERIA, DEFAULT_CRITERIA, DEFAULT_CRITERIA_FALLBACK, DEFAULT_TOXIC, LBS_PER_TON, LEGACY_TOXIC_KEYS, NH3, POLLUTANTS, PRECURSORS, WEIGHTED, Pollutant,
+    toxic_pollutant,
 )
 from camp.apps.regions.models import Region
 
 # Bump when the shape of anything cached here changes. Bumped to 2 for the
 # weighted-toxics rewrite (values(), totals()['value'] and area totals now
 # read from ToxicEmission through value_expr()/scale() instead of the ten
-# named columns).
-CACHE_VERSION = 2
+# named columns). Bumped to 3 because totals gain a `pm25` key. Bumped to 4
+# because by_year()/sector_trends() now drop years with no value (null PM2.5)
+# and area_values() gained year and pollutant.
+CACHE_VERSION = 4
 # No expiry: everything cached under it carries the generation, which every
 # import bumps, so nothing can go stale -- and with a day, the first visitor
 # each day waited on the slowest aggregates (11 s for a facility page).
@@ -151,6 +155,39 @@ def latest_year():
     return years[-1] if years else None
 
 
+def pm25_published_through():
+    """
+    The newest year a finished full import_pollution_map crawl covered, or 0.
+    A finishing run stamps `complete` and `last_year` (the newest year with a
+    PM2.5 value then) in its SourceImport notes; --limit, --facility and early
+    stops never do. A complete import without `last_year` covers no year.
+    Cached under the generation, so the finishing run's clear_caches() retires it.
+    """
+    from camp.apps.emissions.importers import pollution_map
+
+    def compute():
+        notes = SourceImport.objects.filter(source=pollution_map.SOURCE, notes__complete=True).values_list('notes', flat=True)
+        return max((n.get('last_year') or 0 for n in notes), default=0)
+    return cache.get_or_set(f'{prefix()}:pm25-published-through', compute, CACHE_TIMEOUT)
+
+
+def default_criteria(year):
+    """
+    The criteria pollutant a page shows when none is requested: PM2.5 for a
+    year a finished crawl covered (`pm25_published_through`) that has a PM2.5
+    estimate, NOx otherwise -- so a new year's crawl in progress never shows
+    partial totals as the default. Cached under the generation.
+    """
+    if year is None or year > pm25_published_through():
+        return DEFAULT_CRITERIA_FALLBACK
+    has_pm25 = cache.get_or_set(
+        f'{prefix()}:has-pm25:{year}',
+        lambda: EmissionsRecord.objects.filter(year=year, pm25__isnull=False).exists(),
+        CACHE_TIMEOUT,
+    )
+    return DEFAULT_CRITERIA if has_pm25 else DEFAULT_CRITERIA_FALLBACK
+
+
 def facility_count(year):
     """How many facilities reported to CARB in `year`, minor sources included (the About page's figure)."""
     if year is None:
@@ -201,6 +238,9 @@ class Scope:
     minor: bool = False
     # A region or radius the scope is narrowed to (areas.RegionArea / areas.RadiusArea).
     area: Optional[object] = None
+    # The request named the pollutant. The default depends on the year, so a
+    # named one is always kept in links; only an unnamed default is left out.
+    explicit: bool = False
 
     @property
     def toxics(self):
@@ -216,7 +256,11 @@ class Scope:
         return ':'.join(str(part) for part in parts)
 
     def params(self, **overrides):
-        """The scope as query parameters, leaving out every default."""
+        """
+        The scope as query parameters, leaving out every default: a pollutant
+        goes only when the request named it (or an override does), so changing
+        just the year can't swap a user's NOx for PM2.5.
+        """
         values = {
             'year': self.year,
             'county': self.county.slug if self.county else None,
@@ -225,10 +269,12 @@ class Scope:
             'minor': '1' if self.minor else None,
         }
         values.update(overrides)
-        if values.get('year') == latest_year():
+        year = values.get('year')
+        if year == latest_year():
             values['year'] = None
-        default = DEFAULT_TOXIC if values.get('toxics') else DEFAULT_CRITERIA
-        if values.get('pollutant') == default:
+        default = DEFAULT_TOXIC if values.get('toxics') else default_criteria(year)
+        named = self.explicit or 'pollutant' in overrides
+        if values.get('pollutant') == default and not named:
             values['pollutant'] = None
         return {key: value for key, value in values.items() if value not in (None, '')}
 
@@ -240,7 +286,7 @@ class Scope:
 def resolve_toxic(key):
     """
     The toxics picker's Pollutant for `key`: a weighted measure ('cancer',
-    'chronic'), a ToxicPollutant slug, or one of the ten old column keys
+    'chronic', 'acute'), a ToxicPollutant slug, or one of the ten old column keys
     (LEGACY_TOXIC_KEYS); the default when unknown. Precursors (ammonia)
     aren't toxics and never resolve here.
     """
@@ -279,17 +325,27 @@ def resolve_scope(params):
         county = Region.objects.counties().filter(slug=params['county']).first()
     toxics = params.get('toxics') == '1'
     key = params.get('pollutant')
+    explicit = True
+    if toxics:
+        pollutant = resolve_toxic(key)
+        explicit = bool(key)
+    elif key in POLLUTANTS and not POLLUTANTS[key].toxic:
+        pollutant = POLLUTANTS[key]
+    else:
+        pollutant = POLLUTANTS[default_criteria(year)]
+        explicit = False
     return Scope(
         year=year,
         county=county,
-        pollutant=resolve_toxic(key) if toxics else get_pollutant(key),
+        pollutant=pollutant,
         minor=params.get('minor') == '1',
+        explicit=explicit,
     )
 
 
 def toxic_options(year):
     """
-    The toxics picker: the two weighted measures, then every toxic with any
+    The toxics picker: the weighted measures, then every toxic with any
     Valley pounds in `year`, by its share of the cancer-weighted total (then
     name). Precursors are left out.
     """
@@ -541,6 +597,11 @@ def county_breakdown(scope, *, sector=None):
 
 
 def by_year(scope, *, facility=None, sector=None):
+    """
+    [{'year', 'value'}] by year for the scope's pollutant (or one facility's or
+    sector's). A year with no value at all (every record NULL: CARB has made no
+    PM2.5 estimate for it yet) is left out rather than shown as 0.
+    """
     def compute():
         if facility is not None:
             queryset = EmissionsRecord.objects.filter(facility=facility).annotate(raw=value_expr(scope.pollutant))
@@ -549,12 +610,16 @@ def by_year(scope, *, facility=None, sector=None):
             if sector:
                 queryset = queryset.filter(facility__sector=sector)
         rows = queryset.values('year').annotate(value=Sum('raw')).order_by('year')
-        return [{'year': row['year'], 'value': float(row['value'] or 0) * scale(scope.pollutant, row['year'])} for row in rows]
+        return [
+            {'year': row['year'], 'value': float(row['value']) * scale(scope.pollutant, row['year'])}
+            for row in rows if row['value'] is not None
+        ]
     extra = f'facility-{facility.pk}' if facility is not None else f'sector-{sector or ""}'
     return cache.get_or_set(scope.key('by-year', extra), compute, CACHE_TIMEOUT)
 
 
 def sector_trends(scope):
+    """{sector: [{'year', 'value'}]}; a sector-year with no value at all is left out, not shown as 0."""
     def compute():
         rows = (
             valued(scope, all_years=True)
@@ -564,8 +629,10 @@ def sector_trends(scope):
         )
         result = {}
         for row in rows:
+            if row['value'] is None:
+                continue
             result.setdefault(row['facility__sector'], []).append(
-                {'year': row['year'], 'value': float(row['value'] or 0) * scale(scope.pollutant, row['year'])}
+                {'year': row['year'], 'value': float(row['value']) * scale(scope.pollutant, row['year'])}
             )
         return result
     return cache.get_or_set(scope.key('sector-trends'), compute, CACHE_TIMEOUT)

@@ -81,7 +81,14 @@ class FacilityGeoJSONBase(generics.Endpoint):
         }
 
 
-class FacilityGeoJSON(CachedEndpointMixin, FacilityGeoJSONBase):
+class GenerationCachedEndpointMixin(CachedEndpointMixin):
+    """Response caching that an import (stats.clear_caches bumps the generation) invalidates, as the dairy endpoints' does."""
+
+    def get_view_cache_key(self):
+        return f'{super().get_view_cache_key()}|g:{stats.generation()}'
+
+
+class FacilityGeoJSON(GenerationCachedEndpointMixin, FacilityGeoJSONBase):
     """
     Facilities in scope as GeoJSON points, for the explorer map. Parameters:
     year, county (slug), pollutant, toxics=1, minor=1, sector, the facility
@@ -97,7 +104,7 @@ class FacilityGeoJSON(CachedEndpointMixin, FacilityGeoJSONBase):
     isn't shown even if it reported in the compared year.
     """
     cache_timeout = 60 * 60
-    cache_key_version = 5  # bumped: q and compliance filters
+    cache_key_version = 6  # bumped: PM2.5 default
 
 
 class DistrictListBase(generics.Endpoint):

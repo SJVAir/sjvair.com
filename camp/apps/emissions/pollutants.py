@@ -1,4 +1,4 @@
-"""The pollutants the explorer can show: the criteria pollutants, ammonia (a precursor), the two weighted toxics measures, and (from the database) every toxic CARB reports."""
+"""The pollutants the explorer can show: the criteria pollutants, ammonia (a precursor), the three weighted toxics measures, and (from the database) every toxic CARB reports."""
 
 from dataclasses import dataclass
 from typing import Optional
@@ -6,11 +6,11 @@ from typing import Optional
 
 @dataclass(frozen=True)
 class Pollutant:
-    key: str                 # picker key: an EmissionsRecord field, 'cancer' / 'chronic', or a ToxicPollutant slug
+    key: str                 # picker key: an EmissionsRecord field, 'cancer' / 'chronic' / 'acute', or a ToxicPollutant slug
     label: str                # short, for pickers and column headers
     name: str                 # spelled out
     toxic: bool = False
-    weight_field: str = ''    # 'cancer_weight' or 'chronic_weight' for the two weighted measures
+    weight_field: str = ''    # 'cancer_weight', 'chronic_weight' or 'acute_weight' for the weighted measures
     pollutant_id: Optional[int] = None  # ToxicPollutant pk for one toxic
     carb_id: str = ''  # a precursor CARB delivers in its toxics feed (ammonia): read from ToxicEmission, shown in tons
 
@@ -47,7 +47,10 @@ class Pollutant:
         return None if value is None else float(value)
 
 
+PM25 = Pollutant('pm25', 'PM2.5', 'Fine particulate matter under 2.5 microns')
+
 CRITERIA = [
+    PM25,
     Pollutant('nox', 'NOx', 'Nitrogen oxides'),
     Pollutant('rog', 'ROG', 'Reactive organic gases'),
     Pollutant('pm', 'Total PM', 'Total particulate matter'),
@@ -65,15 +68,18 @@ LBS_PER_TON = 2000.0
 NH3 = Pollutant('nh3', 'NH3', 'Ammonia', carb_id='7664417')
 PRECURSORS = [NH3]
 
-# The two toxicity-weighted measures (pounds × OEHHA potency, CARB's method;
+# The three toxicity-weighted measures (pounds × OEHHA potency, CARB's method;
 # see models.ToxicPollutant.set_weights). Shown as a share of the Valley
 # total, never as a number with a unit.
 CANCER = Pollutant('cancer', 'Cancer-weighted', 'Cancer-weighted toxics (relative)', toxic=True, weight_field='cancer_weight')
 CHRONIC = Pollutant('chronic', 'Hazard-weighted', 'Non-cancer hazard-weighted toxics (relative)', toxic=True, weight_field='chronic_weight')
-WEIGHTED = [CANCER, CHRONIC]
+ACUTE = Pollutant('acute', 'Acute-weighted', 'Acute hazard-weighted toxics (relative)', toxic=True, weight_field='acute_weight')
+WEIGHTED = [CANCER, CHRONIC, ACUTE]
 
 POLLUTANTS = {pollutant.key: pollutant for pollutant in CRITERIA + PRECURSORS + WEIGHTED}
-DEFAULT_CRITERIA = 'nox'
+# PM2.5 is the explorer's default, NOx while a year has no PM2.5 estimates yet (stats.default_criteria).
+DEFAULT_CRITERIA = 'pm25'
+DEFAULT_CRITERIA_FALLBACK = 'nox'
 DEFAULT_TOXIC = 'cancer'
 
 # The ten toxics the explorer used to store as columns, by their old picker
@@ -83,14 +89,6 @@ LEGACY_TOXIC_KEYS = {
     'chromium_hexavalent': '18540299', 'dichlorobenzene': '106467', 'formaldehyde': '50000',
     'methylene_chloride': '75092', 'naphthalene': '91203', 'perchloroethylene': '127184',
 }
-
-
-def get_pollutant(key):
-    """The criteria pollutant for `key`, else the default. Toxics resolve in stats.resolve_toxic (they live in the database)."""
-    pollutant = POLLUTANTS.get(key)
-    if pollutant is not None and not pollutant.toxic:
-        return pollutant
-    return POLLUTANTS[DEFAULT_CRITERIA]
 
 
 def toxic_pollutant(row):

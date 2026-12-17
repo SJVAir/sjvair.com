@@ -328,6 +328,16 @@ class EmissionsTrendTests(DairyTestCase):
         benzene = toxic_pollutant({'pk': 1, 'slug': 'benzene', 'name': 'Benzene'})
         assert dairies.emissions_trend(benzene) == []
 
+    def test_pm25_is_a_dairy_pollutant(self):
+        dairy_inventory(self.fresno, year=2023, rog=2.0)
+        CountyInventory.objects.filter(subcategory_name='DAIRY CATTLE').update(pm25=0.2)
+        assert 'pm25' in dairies.POLLUTANT_KEYS
+        assert dairies.county_emissions(2023, POLLUTANTS['pm25']) == {self.fresno.pk: pytest.approx(0.2 * 365)}
+        [row] = dairies.emissions_trend(POLLUTANTS['pm25'], county=self.fresno)
+        assert row['value'] == pytest.approx(0.2 * 365)
+        scope, notes = dairies.resolve_scope({'pollutant': 'pm25'})
+        assert scope.pollutant.key == 'pm25' and not notes
+
     def test_no_inventory(self):
         assert dairies.emissions_trend(POLLUTANTS['rog']) == []
 
