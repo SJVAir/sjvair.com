@@ -190,7 +190,7 @@ class SendSMSOptOutTests(TestCase):
     def setUp(self):
         self.user = User.objects.get(email='user@sjvair.com')
 
-    @patch('camp.apps.accounts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_opted_out_error_blocks_the_user(self, mock_client_class):
         mock_client_class.return_value.messages.create.side_effect = opted_out_error()
 
@@ -200,7 +200,7 @@ class SendSMSOptOutTests(TestCase):
         assert self.user.phone_verified is False
         assert self.user.sms_blocked is True
 
-    @patch('camp.apps.accounts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_opted_out_error_for_unknown_number_is_logged(self, mock_client_class):
         mock_client_class.return_value.messages.create.side_effect = opted_out_error()
 
@@ -212,7 +212,7 @@ class SendSMSOptOutTests(TestCase):
         self.user.refresh_from_db()
         assert self.user.sms_blocked is False
 
-    @patch('camp.apps.accounts.tasks.twilio.rest.Client')
+    @patch('camp.utils.sms.twilio.rest.Client')
     def test_other_twilio_errors_still_raise(self, mock_client_class):
         mock_client_class.return_value.messages.create.side_effect = TwilioRestException(
             status=400, uri='https://api.twilio.com/fake', msg='Invalid number', code=21211,

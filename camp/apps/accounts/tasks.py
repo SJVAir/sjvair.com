@@ -1,14 +1,11 @@
 import logging
-from random import choice
 
-from django.conf import settings
-
-import twilio.rest
 from twilio.base.exceptions import TwilioRestException
 
 from django_huey import db_task
 
 from camp.apps.accounts import sms_keywords
+from camp.utils.sms import send_sms
 
 logger = logging.getLogger(__name__)
 
@@ -29,16 +26,8 @@ def handle_opted_out_number(phone_number):
 
 @db_task(priority=100)
 def send_sms_message(phone_number, message):
-    twilio_client = twilio.rest.Client(
-        settings.TWILIO_ACCOUNT_SID,
-        settings.TWILIO_AUTH_TOKEN
-    )
     try:
-        return twilio_client.messages.create(
-            to=str(phone_number),
-            from_=choice(settings.TWILIO_PHONE_NUMBERS),
-            body=message,
-        )
+        return send_sms(phone_number, message)
     except TwilioRestException as exc:
         if exc.code != sms_keywords.OPTED_OUT_ERROR:
             raise

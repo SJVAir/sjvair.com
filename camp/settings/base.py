@@ -192,6 +192,7 @@ INSTALLED_APPS = [
     'camp.apps.monitors',
     'camp.apps.pesticides',
     'camp.apps.workspace',
+    'camp.apps.tutorials',
     'camp.apps.documents',
     'camp.apps.monitors.airgradient',
     'camp.apps.monitors.airnow',
@@ -557,6 +558,12 @@ TWILIO_ACCOUNT_SID = env("TWILIO_ACCOUNT_SID")
 
 TWILIO_AUTH_TOKEN = env("TWILIO_AUTH_TOKEN")
 
+# SMS backend: camp.utils.sms.TwilioBackend (real), FileBackend (JSON files in
+# SMS_FILE_PATH) or LocmemBackend (in-memory outbox).
+SMS_BACKEND = env('SMS_BACKEND', 'camp.utils.sms.TwilioBackend')
+
+SMS_FILE_PATH = env('SMS_FILE_PATH', str(BASE_DIR.child('tmp', 'sms')))
+
 TWILIO_PHONE_NUMBERS = env("TWILIO_PHONE_NUMBERS", "").split(',')
 
 
@@ -625,6 +632,18 @@ PURPLEAIR_GROUP_ID = env('PURPLEAIR_GROUP_ID')
 RECAPTCHA_PUBLIC_KEY = env('RECAPTCHA_PUBLIC_KEY', '')
 
 RECAPTCHA_PRIVATE_KEY = env('RECAPTCHA_PRIVATE_KEY', '')
+
+
+if DEBUG:
+    # Filming uses Google's documented test keys (set in .env), which trigger this check.
+    SILENCED_SYSTEM_CHECKS = list(globals().get('SILENCED_SYSTEM_CHECKS', [])) + [
+        'django_recaptcha.recaptcha_test_key_error',
+    ]
+
+
+# Tutorials
+
+TUTORIALS_MANIFEST_URL = env('TUTORIALS_MANIFEST_URL', '')
 
 
 # Sentry
