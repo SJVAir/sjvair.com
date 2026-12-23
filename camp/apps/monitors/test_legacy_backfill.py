@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core import mail
+from django.db import connection
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -437,6 +438,87 @@ class BackfillMonitorChunkResilienceTests(TestCase):
         self.job.refresh_from_db()
         assert self.job.pending_tasks == 0
 
+
+
+class LegacyNaNTests(TestCase):
+    '''
+    Postgres numeric columns can hold NaN, and some legacy rows do. It means
+    "no reading", so it's treated like NULL.
+    '''
+    fixtures = ['purple-air.yaml']
+
+    NAN = Decimal('NaN')
+    BEFORE_CUTOVER = make_aware(datetime(2021, 12, 24, 12, 0), settings.DEFAULT_TIMEZONE)
+    AFTER_CUTOVER = make_aware(datetime(2022, 5, 24, 12, 0), settings.DEFAULT_TIMEZONE)
+
+    def setUp(self):
+        self.monitor = PurpleAir.objects.first()
+
+    def _build(self, entry_model, **kwargs):
+        legacy = _legacy_entry(self.monitor, sensor='a', **kwargs)
+        return build_raw_entry(
+            self.monitor, legacy, entry_model, LEGACY_BACKFILL_MAP[PurpleAir][entry_model],
+        )
+
+    def _store_nan(self, legacy, *columns):
+        # Django refuses to write NaN now, so put it there directly.
+        assignments = ', '.join(f"{column} = 'NaN'" for column in columns)
+        with connection.cursor() as cursor:
+            cursor.execute(f'UPDATE {Entry._meta.db_table} SET {assignments} WHERE timestamp = %s', [legacy.timestamp])
+            assert cursor.rowcount == 1
+
+    def test_nan_pm_pair_is_missing_on_both_sides_of_the_cutover(self):
+        for timestamp in (self.BEFORE_CUTOVER, self.AFTER_CUTOVER):
+            for entry_model in (entry_models.PM10, entry_models.PM100):
+                assert self._build(
+                    entry_model, timestamp=timestamp, pm10=self.NAN, pm100=self.NAN,
+                ) is None
+
+    def test_one_nan_before_the_cutover_cannot_be_resolved(self):
+        for values in ({'pm10': self.NAN, 'pm100': Decimal('9')}, {'pm10': Decimal('4'), 'pm100': self.NAN}):
+            for entry_model in (entry_models.PM10, entry_models.PM100):
+                assert self._build(entry_model, timestamp=self.BEFORE_CUTOVER, **values) is None
+
+    def test_one_nan_after_the_cutover_keeps_the_other_value(self):
+        values = {'timestamp': self.AFTER_CUTOVER, 'pm10': self.NAN, 'pm100': Decimal('9')}
+        assert self._build(entry_models.PM10, **values) is None
+        assert self._build(entry_models.PM100, **values).value == Decimal('9')
+
+    def test_nan_in_single_and_multi_field_sources(self):
+        fields = LEGACY_BACKFILL_MAP[PurpleAir][entry_models.Particulates]['source']
+        particles = {**{field: Decimal('1') for field in fields}, fields[-1]: self.NAN}
+        assert self._build(entry_models.PM25, pm25_reported=self.NAN) is None
+        assert self._build(entry_models.Particulates, **particles) is None
+
+    def test_chunk_with_a_nan_row_stores_everything_else(self):
+        from camp.apps.monitors.tasks import backfill_monitor_chunk
+        for timestamp in (self.BEFORE_CUTOVER, self.AFTER_CUTOVER):
+            good = timestamp + timedelta(minutes=10)
+            nan_row = Entry.objects.create(
+                monitor=self.monitor, timestamp=timestamp, sensor='a', pm25_reported=Decimal('8'),
+            )
+            self._store_nan(nan_row, 'pm10', 'pm100')
+            Entry.objects.create(
+                monitor=self.monitor, timestamp=good, sensor='a',
+                pm25_reported=Decimal('7'), pm10=Decimal('4'), pm100=Decimal('9'), humidity=Decimal('40'),
+            )
+            job = EntryBackfillJob.objects.create(
+                cursor=timestamp + timedelta(days=1), range_start=timestamp - timedelta(days=1),
+                range_end=timestamp + timedelta(days=1), pending_tasks=1, batch_id=1,
+            )
+
+            backfill_monitor_chunk(
+                job.pk, str(self.monitor.pk), timestamp - timedelta(hours=1), timestamp + timedelta(hours=1), 1,
+            )
+
+            window = {
+                'monitor': self.monitor, 'stage': 'raw',
+                'timestamp__range': (timestamp - timedelta(hours=1), timestamp + timedelta(hours=1)),
+            }
+            assert entry_models.PM25.objects.filter(**window).count() == 2
+            assert entry_models.PM10.objects.get(**window).timestamp == good
+            assert entry_models.PM100.objects.get(**window).timestamp == good
+            assert entry_models.Humidity.objects.get(**window).timestamp == good
 
 
 class BackfillMonitorChunkReadOnceTests(TestCase):

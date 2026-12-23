@@ -6,6 +6,7 @@ See docs/superpowers/specs/2026-07-28-legacy-entries-backfill-design.md.
 '''
 from bisect import bisect_left, insort
 from datetime import datetime, timedelta, timezone
+from math import isfinite
 
 from django.db.models import Exists, OuterRef
 
@@ -31,6 +32,18 @@ NEAR_DUPLICATE_WINDOW = timedelta(seconds=60)
 PM_COLUMN_CUTOVER = datetime(2022, 4, 1, tzinfo=timezone.utc)
 
 
+def _legacy_value(legacy_entry, field_name):
+    '''
+    A legacy column's value, or None when there's no reading. Some legacy rows
+    hold NaN, which means the same as NULL: it can't be compared, and Django
+    refuses to store it.
+    '''
+    value = getattr(legacy_entry, field_name)
+    if value is None or not isfinite(value):
+        return None
+    return value
+
+
 def _pm_pair_resolver(pick):
     '''
     Resolver for PurpleAir's legacy `pm10` (PM1.0) / `pm100` (PM10.0) columns.
@@ -40,7 +53,7 @@ def _pm_pair_resolver(pick):
     cutover. On/after it the columns are copied as stored.
     '''
     def resolve(legacy_entry):
-        pm10, pm100 = legacy_entry.pm10, legacy_entry.pm100
+        pm10, pm100 = _legacy_value(legacy_entry, 'pm10'), _legacy_value(legacy_entry, 'pm100')
         if legacy_entry.timestamp >= PM_COLUMN_CUTOVER:
             return pm10 if pick is min else pm100
         if pm10 is None or pm100 is None:
@@ -109,7 +122,7 @@ def build_raw_entry(monitor, legacy_entry, entry_model, mapping):
     elif isinstance(source, list):
         values = {}
         for field_name in source:
-            value = getattr(legacy_entry, field_name)
+            value = _legacy_value(legacy_entry, field_name)
             if value is None:
                 return None
             values[field_name] = value
@@ -117,11 +130,11 @@ def build_raw_entry(monitor, legacy_entry, entry_model, mapping):
         if isinstance(source, tuple):
             value = None
             for field_name in source:
-                value = getattr(legacy_entry, field_name)
+                value = _legacy_value(legacy_entry, field_name)
                 if value is not None:
                     break
         else:
-            value = getattr(legacy_entry, source)
+            value = _legacy_value(legacy_entry, source)
 
         if value is None:
             return None
