@@ -1,6 +1,8 @@
 # tests/test_monitor_list_cache.py
+import hashlib
 from urllib.parse import urlencode
 
+from django.http import QueryDict
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, RequestFactory, override_settings
@@ -311,3 +313,33 @@ class EncodedCacheTests(TestCase):
         assert hit['X-Cache-Status'] == 'HIT'
         assert not hit.streaming
         assert hit.content == miss.content
+
+
+class RepeatedParamKeyTests(TestCase):
+    """The cache key counts every value of a repeated param (?region=a&region=b), not only the last."""
+
+    def key(self, query):
+        view = CachedEndpointMixin()
+        view.request = RequestFactory().get(f'/?{query}')
+        return view.get_view_cache_key()
+
+    def test_every_value_of_a_repeated_param_counts(self):
+        keys = [self.key(query) for query in ('region=a', 'region=b', 'region=a&region=b', 'region=b&region=a')]
+        assert len(set(keys)) == 4
+
+    def test_the_key_is_unchanged_without_a_repeated_param(self):
+        # What the key hashed before repeated params counted, so entries cached
+        # by an earlier release are still found.
+        for query in ('region=a', 'b=2&a=1', 'sector=oil-gas%2Cwaste&q=San+Joaquin&bbox=', 'q=Ni%C3%B1os&_cc=1&_warm=1'):
+            params = QueryDict(query, mutable=True)
+            params.pop('_cc', None)
+            params.pop('_warm', None)
+            digest = hashlib.sha1(urlencode(params, doseq=True).encode()).hexdigest()
+            assert self.key(query) == f'camp.utils.views.CachedEndpointMixin|q:{digest}', query
+        assert self.key('') == 'camp.utils.views.CachedEndpointMixin'
+
+    def test_a_plain_dict_of_params_still_works(self):
+        view = CachedEndpointMixin()
+        view.get_cache_key_params = lambda: {'host': 'x', 'lang': 'en'}
+        digest = hashlib.sha1(b'host=x&lang=en').hexdigest()
+        assert view.get_view_cache_key() == f'camp.utils.views.CachedEndpointMixin|q:{digest}'

@@ -22,7 +22,9 @@ subscribable and send alert texts?".
   the details. **Revisit with** the next change to the regions endpoints.
 
 - **Ask the user before changing `CachedEndpointMixin`'s control parameters.** _Deferred 2026-12-09 (the
-  user, #362 review)._ The coordinator has the details. **Revisit when** the mixin changes.
+  user, #362 review)._ The coordinator has the details. The mixin changed on 2026-12-23
+  (its key counts every value of a repeated query parameter); the control parameters weren't touched.
+  **Revisit when** the mixin next changes.
 
 ## Platform and settings
 

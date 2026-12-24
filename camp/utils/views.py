@@ -12,7 +12,7 @@ from django.contrib.auth.views import RedirectURLMixin
 from django.contrib.staticfiles.storage import staticfiles_storage
 from django.core.cache import cache
 from django.db import connection
-from django.http import Http404, HttpResponse, StreamingHttpResponse
+from django.http import Http404, HttpResponse, QueryDict, StreamingHttpResponse
 from django.shortcuts import redirect, resolve_url
 from django.template import loader, TemplateDoesNotExist
 from django.test import RequestFactory
@@ -156,7 +156,9 @@ class CachedEndpointMixin:
 
         params = self.get_cache_key_params()
         if params:
-            qs = urllib.parse.urlencode(params, doseq=True)
+            # A QueryDict's items() has only the last value of a repeated param; lists() has them all.
+            pairs = list(params.lists()) if isinstance(params, QueryDict) else params
+            qs = urllib.parse.urlencode(pairs, doseq=True)
             key = f'{key}|q:{hashlib.sha1(qs.encode()).hexdigest()}'
 
         return key
