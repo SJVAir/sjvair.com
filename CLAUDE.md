@@ -34,11 +34,8 @@ through [`@sjvair/sdk`](https://github.com/SJVAir/sdk-js).
   put things where they belong (map-sdk names its own presets' labels), list the change in the
   release notes, and tell the coordinator, so the other repo adopts it in its own session.
 
-## Deferred work and notes
+## Notes
 
-- **`DEFERRED.md`** holds everything deferred on purpose here. When something is deferred, in a spec, a
-  review or the code, add it in the same change, with why and what should trigger revisiting it. Entries
-  leave only by being done, or dropped by the user. Search it for due triggers before starting work.
 - **`docs/superpowers/`** holds past specs and plans. They're records, not current guidance: this file is
   the source of truth where they differ.
 - **Lessons** go in this file, beside what they're about ("Testing notes", "Code notes").

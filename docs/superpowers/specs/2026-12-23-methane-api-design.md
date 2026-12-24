@@ -79,6 +79,5 @@ Each step starts with a test that fails on the code before it.
    window labels, and that filled links open the page showing the source.
 4. **Colours:** `data-methane-colors` and the overlay script. Test: the attribute on every map with the
    overlay. Browser comparison of the facility and dairy maps.
-5. **Docs:** `CLAUDE.md`'s endpoints; then the docs move (`DEFERRED.md`, `CLAUDE.md`'s order, lessons and
-   rules) in its own commits.
+5. **Docs:** `CLAUDE.md`'s endpoints; then `CLAUDE.md`'s order, lessons and rules in its own commits.
 6. Review, the full suite, the PR into `main`.
