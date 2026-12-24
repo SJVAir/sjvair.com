@@ -166,6 +166,23 @@ subscribable and send alert texts?".
   doesn't come up. **Revisit when** an import brings in accented names (Postgres `unaccent`
   is the likely fix).
 
+- **The regions meta doesn't say which types can be simplified.** _Deferred 2026-11-15 (the dashboard's
+  Map regions work)._ `regions/geojson/?simplify=1` is accepted only for county, zipcode and tract (a 400
+  for any other type), and no `regions/meta/` field says so. **The dashboard asks for it:** it keeps its
+  own copy of the list (`SIMPLIFIED_TYPES` in its `src/lib/widgets/map/regions.ts`). **Why deferred:** the
+  list changes only when the server's does. **Revisit with** the next regions meta change: add a per-type
+  `simplify` flag, and tell the coordinator so the dashboard reads it.
+
+- **Every county on multi-county place search rows.** _Deferred 2026-11-04 (#308; the user: "option 2 might
+  be the better way to go in the long run")._ `regions/places/search/` rows carry one `county`, the one
+  holding the region's point-on-surface, so a region that crosses county lines shows only that one.
+  Locally, by a 1%-of-area rule, that's 20 of 200 school districts, 21 of 237 ZIP codes, 5 of 56 urban
+  areas and the Valley air district (8 counties). **The dashboard asks for it,** for its place picker.
+  **Why deferred:** one county is enough to tell same-named results apart. **Revisit when** the picker
+  labels places with their county, or users take the one county for the whole story: serve
+  `counties: [...]` by the region list's `also_in` rule. Measure search time first; the per-row area math
+  is the cost.
+
 - **"No Burning For All" burn status.** _Deferred 2026-11-03 (step 3 spec 1)._ The forecast
   feed's exact `status` string for it is unconfirmed, so the `burn-status` scale has no level
   for it. The server stores unknown values as received and logs them. **Revisit when** the
@@ -310,6 +327,12 @@ subscribable and send alert texts?".
   with `county__in` and only partial ones by section would fix it. **Revisit when** a
   widget uses a multi-county place (air district, legislative district) or cold requests
   show up as slow in production timing.
+
+- **`pesticides/place/`: a buffer and a radius.** _Deferred 2026-11-06 (the pesticide place filters
+  spec)._ The Pesticides explorer's region pages take a buffer (`regions/meta/` `buffers`), and its near-me
+  pages a point with a radius, but `place/` takes only a region or a monitor. **The dashboard would ask
+  for it. Why deferred:** nothing it shows needs it yet. **Revisit when** the dashboard wants "around this
+  place" or "near me" pesticide totals.
 
 - **The valley-wide `pesticides/locations/` answer may not fit the cache.** _Noted 2026-11-22
   (sjvair.com #351)._ Without an area it's about 1 to 1.5 MB, and the cache's limit is 1 MB an item. A
