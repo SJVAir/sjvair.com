@@ -520,7 +520,7 @@ Serializers live next to their endpoints. Filters use `resticus.filters.FilterSe
   are. A feature's `plume` is `{image_url, bbox, date, rate, unc, rate_text}`: `image_url` is absolute, or
   `null` when no image is stored, and the rates are that plume's, while the feature's own `rate`, `unc`
   and `rate_text` are the source's. Params as on `geojson/` (`region`, or `lat`/`lng`/`radius`, with
-  `buffer`; `sector`, a comma list), but an unknown sector is a 400. 404 before any import. Cached 24 h
+  `buffer`; `sector`, repeated or a comma list), but an unknown sector is a 400. 404 before any import. Cached 24 h
   server-side under the methane generation, origin and window start; 200s are `public, max-age=3600`,
   errors `no-cache`. Carbon Mapper publishes late (a median of 108 days after the flight, over a year for
   a quarter of plumes), so a new import can add sources anywhere in the window.

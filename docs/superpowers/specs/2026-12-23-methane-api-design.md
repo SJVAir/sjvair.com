@@ -24,7 +24,7 @@ not change.
 
 - The features of `methane/geojson/`, kept to sources whose newest plume's `observed_at` falls on or after
   the Pacific date `METHANE_RECENT_MONTHS` months ago (default 12, from the environment).
-- Same filters: `region`, or `lat`/`lng`/`radius`, with `buffer`; and `sector`, a comma list. An unknown
+- Same filters: `region`, or `lat`/`lng`/`radius`, with `buffer`; and `sector`, repeated or a comma list. An unknown
   sector is a 400. 404 before any import, as on `geojson/`.
 - `properties`: `{sources, imported}`, with `sources` the number of features returned.
 - `plume`: `{image_url, bbox, date, rate, unc, rate_text}`, the plume's own figures. The feature's `rate`,

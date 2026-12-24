@@ -835,6 +835,15 @@ class MethaneRecentTests(TestCase):
         # The next Pacific day, with no import in between: aged out, not served from the cache.
         assert self.names(now=self.NOW + timedelta(days=1)) == []
 
+    def test_the_window_starts_on_a_real_date(self):
+        for today, months, start in (
+            ((2026, 12, 23), 12, '2025-12-23'), ((2028, 2, 29), 12, '2027-02-28'),
+            ((2026, 3, 31), 1, '2026-02-28'), ((2026, 1, 15), 1, '2025-12-15'),
+        ):
+            now = datetime(*today, 20, tzinfo=dt_timezone.utc)
+            with patch('django.utils.timezone.now', return_value=now), override_settings(METHANE_RECENT_MONTHS=months):
+                assert methane.recent_cutoff().date().isoformat() == start
+
     def test_the_window_is_a_setting(self):
         self.add(dict(plume_id='old', scene_timestamp='2025-08-01T20:00:00.000Z'))
         assert self.names() == []
@@ -870,6 +879,7 @@ class MethaneRecentTests(TestCase):
         plume = self.get().json()['features'][0]['properties']['plume']
         assert plume['image_url'] is None and plume['date'] == '2026-08-04'
 
+    @override_settings(ALLOWED_HOSTS=['*'])
     def test_image_urls_are_absolute_per_host(self):
         self.add(dict(plume_id='only', scene_timestamp='2026-08-04T20:00:00.000Z'))
         name = MethanePlume.objects.get().image.url
@@ -893,13 +903,14 @@ class MethaneRecentTests(TestCase):
         assert self.names() == ['near', 'kern']
         assert self.names(sector='oil-gas') == ['kern']
         assert self.names(sector='oil-gas,livestock') == ['near', 'kern']
+        assert self.names(sector=['livestock', 'oil-gas']) == ['near', 'kern']
         assert self.names(sector='') == ['near', 'kern']
         assert self.names(region=kern.sqid) == ['kern']
         assert self.names(lat=36.736, lng=-119.786, radius=1) == ['near']
         assert self.get(sector='oil-gas').json()['properties']['sources'] == 1
 
     def test_bad_filters_are_400s(self):
-        for params in ({'sector': 'oil-gas,nope'}, {'region': 'nope'}, {'lat': 'x', 'lng': '1'}):
+        for params in ({'sector': 'oil-gas,nope'}, {'sector': ['nope', 'oil-gas']}, {'region': 'nope'}, {'lat': 'x', 'lng': '1'}):
             response = self.get(**params)
             assert response.status_code == 400 and response.json()['error'] and response['Cache-Control'] == 'no-cache', params
 

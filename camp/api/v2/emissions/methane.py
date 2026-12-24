@@ -73,7 +73,7 @@ class MethaneRecentBase(generics.Endpoint):
         shape, _, error = get_shape(request)
         if error:
             return http.Http400({'error': error})
-        groups = [value.strip() for value in request.GET.get('sector', '').split(',') if value.strip()]
+        groups = [value.strip() for item in request.GET.getlist('sector') for value in item.split(',') if value.strip()]
         unknown = [value for value in groups if value not in methane.GROUP_COLORS]
         if unknown:
             return http.Http400({'error': f'sector must be any of {", ".join(methane.GROUP_COLORS)}.'})
