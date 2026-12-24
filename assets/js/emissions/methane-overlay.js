@@ -27,7 +27,6 @@
   var M = window.SJVAirMaps;
   if (!M) return;
 
-  var COLORS = { livestock: '#7c3aed', 'oil-gas': '#0f766e', waste: '#b45309', other: '#6b7280' };
   var PLUME_SOURCE = 'methane-plume-image';
   var PLUME_LAYER = 'methane-plume-image';
   var PLUMES_SOURCE = 'methane-plumes';
@@ -63,6 +62,8 @@
     this.enabled = !!d.methaneUrl;
     this.default = d.methaneDefault === '1';
     this.on = this.enabled && d.methane === '1';
+    // The sector groups' colors, by group (methane.py's GROUPS).
+    this.colors = d.methaneColors ? JSON.parse(d.methaneColors) : {};
   };
 
   // The click targets go under the host's own points (`before`), so a dairy
@@ -91,7 +92,7 @@
         paint: {
           // A source without an image: the size every map layer's point shares (facility-map.js).
           'circle-radius': ['case', ['to-boolean', ['get', 'plume']], 11, 4],
-          'circle-color': ['match', ['get', 'group'], 'livestock', COLORS.livestock, 'oil-gas', COLORS['oil-gas'], 'waste', COLORS.waste, COLORS.other],
+          'circle-color': this.circleColor(),
           'circle-opacity': ['case', ['to-boolean', ['get', 'plume']], 0, 0.8],
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': ['case', ['to-boolean', ['get', 'plume']], 0, 1],
@@ -100,6 +101,15 @@
     }
     this.apply();
     this.redraw();
+  };
+
+  // A MapLibre expression for a source's color by its group; an unlisted group takes `other`'s.
+  Overlay.prototype.circleColor = function () {
+    var colors = this.colors;
+    var fallback = colors.other || '#6b7280';
+    var pairs = [];
+    Object.keys(colors).forEach(function (group) { if (group !== 'other') pairs.push(group, colors[group]); });
+    return pairs.length ? ['match', ['get', 'group']].concat(pairs, [fallback]) : fallback;
   };
 
   Overlay.prototype.apply = function () {

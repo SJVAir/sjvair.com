@@ -600,6 +600,11 @@ CIMIS_API_KEY = env('CIMIS_API_KEY')
 # bearer token (carbonmapper.fetch_csv).
 CARBON_MAPPER_API_KEY = env('CARBON_MAPPER_API_KEY', '')
 
+# How far back emissions/methane/recent/ looks: a source is listed while its
+# newest plume was flown in the last this many months. emissions/meta/ serves
+# the number and its wording.
+METHANE_RECENT_MONTHS = int(env('METHANE_RECENT_MONTHS', '12'))
+
 
 # CompTox
 

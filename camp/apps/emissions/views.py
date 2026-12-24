@@ -754,16 +754,20 @@ def area_map_params(area, buffer=0):
 
 def methane_map_data(overlay, area_params=None):
     """The data-* values both map configs carry for the overlay; empty strings when it isn't offered. `area_params` limits it to an area page's area."""
+    # On every map: the explorer keeps one map across its pages, so the overlay's
+    # layer can be added on a page that doesn't offer it and shown on the next.
+    colors = json.dumps(methane.GROUP_COLORS)
     if not overlay:
         return {
             'methane_url': '', 'methane_plumes_url': '', 'methane': '',
-            'methane_default': '',
+            'methane_default': '', 'methane_colors': colors,
         }
     return {
         'methane_url': with_query(reverse('api:v2:emissions:methane-geojson'), {**(area_params or {}), **overlay.get('params', {})}),
         'methane_plumes_url': reverse('api:v2:emissions:methane-plumes', args=['__id__']).replace('__id__', '{id}'),
         'methane': '1' if overlay['on'] else '',
         'methane_default': '1' if overlay['default'] else '',
+        'methane_colors': colors,
     }
 
 
