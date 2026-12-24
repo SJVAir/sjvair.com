@@ -1,16 +1,19 @@
 import tempfile
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 import pytest
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from resticus.settings import api_settings
 
 from camp.apps.emissions import areas, dairies, methane, stats, wells
 from camp.apps.emissions.importers import carbonmapper
-from camp.apps.emissions.models import DairyHerd, Digester, EmissionsRecord, Facility, MethanePlume, MethaneSource, ToxicEmission, ToxicPollutant, Well
+from camp.apps.emissions.models import DairyHerd, Digester, EmissionsRecord, Facility, MethanePlume, MethaneSource, SourceImport, ToxicEmission, ToxicPollutant, Well
 from camp.apps.emissions.tests import publish_pm25
 from camp.apps.emissions.tests.test_areas import AROUND_PLANT, make
 from camp.apps.emissions.tests.test_carbonmapper import NEAR_BOTH, SAMPLE_PNG, plume_item, row
@@ -728,3 +731,259 @@ class MapAreaTests(TestCase):
         assert wide.area > exact.area and wide.contains(exact.point_on_surface)
         # A bad ?buffer= is an error, as the shared regions API's is.
         assert self.client.get(reverse('api:v2:emissions:wells-geojson'), {'region': self.fresno.sqid, 'buffer': '2'}).status_code == 400
+
+
+class MethaneExplorerPinTests(TestCase):
+    """
+    The explorer's and dairy map's methane responses, byte for byte: work for
+    other API clients must leave them alone.
+    """
+    fixtures = ['regions.yaml', 'emissions.yaml']
+
+    def setUp(self):
+        cache.clear()
+        media_root = override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+        media_root.enable()
+        self.addCleanup(media_root.disable)
+        carbonmapper.apply([row(name='near', lnglat=NEAR_BOTH), row(name='bare', lnglat=(-119.0, 35.4), sector='1B2')])
+        with patch('camp.apps.emissions.importers.carbonmapper.fetch_plume_image', return_value=SAMPLE_PNG):
+            carbonmapper.apply_plumes([plume_item(
+                plume_id='only', lnglat=NEAR_BOTH, scene_timestamp='2020-01-02T20:00:00.000Z', bounds=[-119.796, 36.726, -119.776, 36.746],
+            )])
+        self.near = MethaneSource.objects.get(source_name='near')
+        self.bare = MethaneSource.objects.get(source_name='bare')
+        self.plume = MethanePlume.objects.get()
+
+    def body(self, name, *args, **params):
+        response = self.client.get(reverse(f'api:v2:emissions:{name}', args=args), params)
+        assert response.status_code == 200 and 'Cache-Control' not in response
+        return b''.join(response.streaming_content).decode() if response.streaming else response.content.decode()
+
+    def test_geojson(self):
+        def feature(source, lnglat, group, sector, county, plume):
+            return {
+                'type': 'Feature', 'id': source.sqid, 'geometry': {'type': 'Point', 'coordinates': lnglat},
+                'properties': {
+                    'id': source.sqid, 'name': source.source_name, 'group': group, 'sector': sector,
+                    'rate': 120.5, 'unc': 40.2, 'rate_text': '120 ± 40 kg/h', 'persistence': 0.4167, 'obs': 12, 'det': 5,
+                    'county': county, 'plume': plume,
+                },
+            }
+        expected = {
+            'type': 'FeatureCollection',
+            'properties': {'sources': 2, 'imported': methane.stamp().imported_at.date().isoformat()},
+            'features': [
+                feature(self.near, [-119.786, 36.736], 'livestock', 'Dairies & livestock', 'Fresno County', {
+                    'image_url': f'/media/emissions/methane-plumes/2020/01/{self.plume.image.name.rsplit("/", 1)[1]}',
+                    'bbox': [-119.796, 36.726, -119.776, 36.746], 'date': '2020-01-02',
+                }),
+                feature(self.bare, [-119.0, 35.4], 'oil-gas', 'Oil & gas', 'Kern County', None),
+            ],
+        }
+        encode = api_settings.JSON_ENCODER().encode
+        assert self.body('methane-geojson') == encode(expected)
+        # The Methane tab's map: its sector filter ignores what it doesn't know.
+        oil_gas = encode({**expected, 'features': expected['features'][1:]})
+        assert self.body('methane-geojson', sector='oil-gas') == oil_gas
+        assert self.body('methane-geojson', sector='oil-gas,nope') == oil_gas
+
+    def test_plumes(self):
+        assert self.body('methane-plumes', self.near.sqid) == api_settings.JSON_ENCODER().encode({
+            'source': self.near.sqid,
+            'plumes': [{
+                'id': self.plume.sqid, 'observed_at': '2020-01-02T20:00:00+00:00', 'platform': 'Tanager', 'instrument': 'tan',
+                'rate': 120.5, 'uncertainty': 40.2, 'rate_text': '120 ± 40 kg/h', 'wind_speed': 2.5, 'wind_direction': 38.6,
+                'bounds': [[-119.796, 36.746], [-119.776, 36.746], [-119.776, 36.726], [-119.796, 36.726]],
+                'image_url': self.plume.image.url,
+            }],
+        })
+
+
+class MethaneRecentTests(TestCase):
+    """/api/2.0/emissions/methane/recent/: the sources whose newest plume was flown inside the window, for clients on any origin."""
+    fixtures = ['regions.yaml', 'emissions.yaml']
+
+    # Noon Pacific: the window starts on 2025-12-23.
+    NOW = datetime(2026, 12, 23, 20, tzinfo=dt_timezone.utc)
+
+    def setUp(self):
+        cache.clear()
+        media_root = override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+        media_root.enable()
+        self.addCleanup(media_root.disable)
+        carbonmapper.apply([row(name='near', lnglat=NEAR_BOTH), row(name='kern', lnglat=(-119.0, 35.4), sector='1B2')])
+        self.url = reverse('api:v2:emissions:methane-recent')
+
+    def add(self, *items, image=SAMPLE_PNG):
+        with patch('camp.apps.emissions.importers.carbonmapper.fetch_plume_image', return_value=image):
+            carbonmapper.apply_plumes([plume_item(**item) for item in items])
+
+    def get(self, now=None, headers=None, **params):
+        with patch('django.utils.timezone.now', return_value=now or self.NOW):
+            return self.client.get(self.url, params, headers=headers)
+
+    def names(self, **kwargs):
+        return [feature['properties']['name'] for feature in self.get(**kwargs).json()['features']]
+
+    def test_the_windows_edge_and_the_day_it_passes(self):
+        # 23:30 Pacific on the day before the window starts, then 00:30 on its first day.
+        self.add(
+            dict(plume_id='out', lnglat=NEAR_BOTH, scene_timestamp='2025-12-23T07:30:00.000Z'),
+            dict(plume_id='in', lnglat=(-119.0, 35.4), scene_timestamp='2025-12-23T08:30:00.000Z'),
+        )
+        assert self.names() == ['kern']
+        # The next Pacific day, with no import in between: aged out, not served from the cache.
+        assert self.names(now=self.NOW + timedelta(days=1)) == []
+
+    def test_the_window_starts_on_a_real_date(self):
+        for today, months, start in (
+            ((2026, 12, 23), 12, '2025-12-23'), ((2028, 2, 29), 12, '2027-02-28'),
+            ((2026, 3, 31), 1, '2026-02-28'), ((2026, 1, 15), 1, '2025-12-15'),
+        ):
+            now = datetime(*today, 20, tzinfo=dt_timezone.utc)
+            with patch('django.utils.timezone.now', return_value=now), override_settings(METHANE_RECENT_MONTHS=months):
+                assert methane.recent_cutoff().date().isoformat() == start
+
+    def test_the_window_is_a_setting(self):
+        self.add(dict(plume_id='old', scene_timestamp='2025-08-01T20:00:00.000Z'))
+        assert self.names() == []
+        with override_settings(METHANE_RECENT_MONTHS=18):
+            assert self.names() == ['near']
+
+    def test_feature_carries_the_newest_plume_and_its_own_rate(self):
+        self.add(
+            dict(plume_id='older', scene_timestamp='2026-03-01T20:00:00.000Z', rate=900, unc=90),
+            dict(plume_id='newer', scene_timestamp='2026-08-04T20:00:00.000Z', rate=60, unc=None, bounds=[-119.8, 36.72, -119.77, 36.75]),
+        )
+        body = self.get().json()
+        assert set(body) == {'type', 'properties', 'features'} and body['properties']['sources'] == 1
+        assert body['properties']['imported'] is not None
+        # Everything but the plume is what geojson/ sends: the rate is the source's.
+        explorer = next(f for f in methane.collection()['features'] if f['properties']['name'] == 'near')
+        feature = body['features'][0]
+        plume = feature['properties'].pop('plume')
+        assert feature == {**explorer, 'properties': {k: v for k, v in explorer['properties'].items() if k != 'plume'}}
+        assert feature['properties']['rate_text'] == '120 ± 40 kg/h'
+        assert plume == {
+            'image_url': 'http://testserver' + MethanePlume.objects.get(plume_id='newer').image.url,
+            'bbox': [-119.8, 36.72, -119.77, 36.75], 'date': '2026-08-04',
+            'rate': 60.0, 'unc': None, 'rate_text': '60 kg/h',
+        }
+
+    def test_a_newest_plume_without_an_image_keeps_the_source(self):
+        self.add(dict(plume_id='pictured', scene_timestamp='2026-01-05T20:00:00.000Z'))
+        self.add(
+            dict(plume_id='pictured', scene_timestamp='2026-01-05T20:00:00.000Z'),
+            dict(plume_id='bare', scene_timestamp='2026-08-04T20:00:00.000Z'), image=None,
+        )
+        plume = self.get().json()['features'][0]['properties']['plume']
+        assert plume['image_url'] is None and plume['date'] == '2026-08-04'
+
+    @override_settings(ALLOWED_HOSTS=['*'])
+    def test_image_urls_are_absolute_per_host(self):
+        self.add(dict(plume_id='only', scene_timestamp='2026-08-04T20:00:00.000Z'))
+        name = MethanePlume.objects.get().image.url
+        for host in ('localhost', 'other.ngrok.io', 'localhost'):
+            plume = self.get(headers={'host': host}).json()['features'][0]['properties']['plume']
+            assert plume['image_url'] == f'http://{host}{name}'
+
+    def test_a_stored_absolute_url_is_left_alone(self):
+        # Production's storage already returns S3's absolute URL.
+        self.add(dict(plume_id='only', scene_timestamp='2026-08-04T20:00:00.000Z'))
+        s3 = 'https://bucket.s3.amazonaws.com/files/emissions/a%20b.png'
+        with patch('django.core.files.storage.FileSystemStorage.url', return_value=s3):
+            assert self.get().json()['features'][0]['properties']['plume']['image_url'] == s3
+
+    def test_filters(self):
+        self.add(
+            dict(plume_id='a', lnglat=NEAR_BOTH, scene_timestamp='2026-08-04T20:00:00.000Z'),
+            dict(plume_id='b', lnglat=(-119.0, 35.4), scene_timestamp='2026-08-04T20:00:00.000Z'),
+        )
+        kern = Region.objects.get(type=Region.Type.COUNTY, slug='kern')
+        assert self.names() == ['near', 'kern']
+        assert self.names(sector='oil-gas') == ['kern']
+        assert self.names(sector='oil-gas,livestock') == ['near', 'kern']
+        assert self.names(sector=['livestock', 'oil-gas']) == ['near', 'kern']
+        assert self.names(sector='') == ['near', 'kern']
+        assert self.names(region=kern.sqid) == ['kern']
+        assert self.names(lat=36.736, lng=-119.786, radius=1) == ['near']
+        assert self.get(sector='oil-gas').json()['properties']['sources'] == 1
+
+    def test_bad_filters_are_400s(self):
+        for params in ({'sector': 'oil-gas,nope'}, {'sector': ['nope', 'oil-gas']}, {'region': 'nope'}, {'lat': 'x', 'lng': '1'}):
+            response = self.get(**params)
+            assert response.status_code == 400 and response.json()['error'] and response['Cache-Control'] == 'no-cache', params
+
+    def test_404_before_any_import(self):
+        SourceImport.objects.filter(source='carbon-mapper').delete()
+        methane.clear_caches()
+        assert self.get().status_code == 404
+
+    def test_caching_follows_imports(self):
+        self.add(dict(plume_id='a', scene_timestamp='2026-08-04T20:00:00.000Z'))
+        first = self.get()
+        assert first['Cache-Control'] == 'public, max-age=3600' and first['X-Cache-Status'] == 'MISS'
+        hit = self.get()
+        assert hit['X-Cache-Status'] == 'HIT' and hit.content == first.content and hit['Cache-Control'] == 'public, max-age=3600'
+        self.add(
+            dict(plume_id='a', scene_timestamp='2026-08-04T20:00:00.000Z'),
+            dict(plume_id='b', lnglat=(-119.0, 35.4), scene_timestamp='2026-08-04T20:00:00.000Z'),
+        )
+        assert self.names() == ['near', 'kern']
+
+
+class EmissionsMetaTests(TestCase):
+    fixtures = ['regions.yaml', 'emissions.yaml']
+
+    def setUp(self):
+        cache.clear()
+
+    def meta(self):
+        response = self.client.get(reverse('api:v2:emissions:meta'))
+        assert response.status_code == 200 and response['Cache-Control'] == 'public, max-age=3600'
+        return response.json()['data']['methane']
+
+    def test_shape(self):
+        assert self.meta() == {
+            'groups': [
+                {'key': 'oil-gas', 'label': 'Oil & gas', 'color': '#0f766e', 'order': 1},
+                {'key': 'livestock', 'label': 'Dairies & livestock', 'color': '#7c3aed', 'order': 2},
+                {'key': 'waste', 'label': 'Waste, water & recycling', 'color': '#b45309', 'order': 3},
+                {'key': 'other', 'label': 'Other', 'color': '#6b7280', 'order': 4},
+            ],
+            'attribution': {
+                'text': 'Data by Carbon Mapper®', 'url': 'https://carbonmapper.org',
+                'license': 'Carbon Mapper non-commercial terms, https://carbonmapper.org/terms',
+                'license_url': 'https://carbonmapper.org/terms',
+            },
+            'recent': {'months': 12, 'label': 'Plumes seen in the last 12 months'},
+            'links': {
+                'source_area': 'http://testserver/tools/emissions/near/methane/?radius=1',
+                'methane_page': 'http://testserver/tools/emissions/methane/',
+            },
+            'link_params': {
+                'source_area': [{'param': 'lat', 'from': 'lat'}, {'param': 'lng', 'from': 'lng'}],
+                'methane_page': [{'param': 'sector', 'from': 'group'}],
+            },
+        }
+
+    def test_every_group_is_listed(self):
+        assert {group['key'] for group in self.meta()['groups']} == set(MethaneSource.Group.values)
+
+    def test_the_window_label_follows_the_setting(self):
+        with override_settings(METHANE_RECENT_MONTHS=1):
+            assert self.meta()['recent'] == {'months': 1, 'label': 'Plumes seen in the last month'}
+
+    def test_filled_links_open_pages_with_the_source(self):
+        carbonmapper.apply([row(name='near', lnglat=NEAR_BOTH), row(name='kern', lnglat=(-119.0, 35.4), sector='1B2')])
+        meta = self.meta()
+        feature = self.client.get(reverse('api:v2:emissions:methane-geojson')).json()['features'][0]
+        lng, lat = feature['geometry']['coordinates']
+        values = {'lat': lat, 'lng': lng, 'group': feature['properties']['group']}
+        for key in ('source_area', 'methane_page'):
+            url = meta['links'][key]
+            for entry in meta['link_params'][key]:
+                url += ('&' if '?' in url else '?') + urlencode({entry['param']: values[entry['from']]})
+            response = self.client.get(url)
+            assert response.status_code == 200, url
+            assert '<p class="heading">Methane sources</p><p class="title">1</p>' in response.content.decode(), url

@@ -1,11 +1,12 @@
 from django.urls import path
 
-from . import areas, dairies, endpoints, geojson, methane, places, schools, wells
+from . import areas, dairies, endpoints, geojson, meta, methane, places, schools, wells
 
 app_name = 'emissions'
 
 urlpatterns = [
     path('', endpoints.FacilityList.as_view(), name='list'),
+    path('meta/', meta.EmissionsMeta.as_view(), name='meta'),
     path('years/', endpoints.YearList.as_view(), name='years'),
     path('areas/', areas.AreaValues.as_view(), name='areas'),
     path('facilities/geojson/', geojson.FacilityGeoJSON.as_view(), name='geojson'),
@@ -20,6 +21,7 @@ urlpatterns = [
     path('schools/geojson/', schools.SchoolGeoJSON.as_view(), name='schools-geojson'),
     path('wells/<str:sqid>/', wells.WellDetail.as_view(), name='well-detail'),
     path('methane/geojson/', methane.MethaneGeoJSON.as_view(), name='methane-geojson'),
+    path('methane/recent/', methane.MethaneRecent.as_view(), name='methane-recent'),
     path('methane/sources/<str:sqid>/plumes/', methane.SourcePlumes.as_view(), name='methane-plumes'),
     path('<str:facility_id>/', endpoints.FacilityDetail.as_view(), name='detail'),
 ]

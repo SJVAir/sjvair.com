@@ -1,3 +1,6 @@
+import html
+import json
+
 from django.core.cache import cache
 from django.test import TestCase
 from django.urls import NoReverseMatch, reverse
@@ -12,6 +15,7 @@ from camp.apps.emissions.tests.test_dairies import make_dairies
 
 # Inside Fresno county, away from TEST PLANT and BIG DAIRY.
 LONE = (-119.75, 36.76)
+COLORS = {'oil-gas': '#0f766e', 'livestock': '#7c3aed', 'waste': '#b45309', 'other': '#6b7280'}
 
 
 class MethaneTestCase(TestCase):
@@ -123,8 +127,13 @@ class OverlayConfigTests(MethaneTestCase):
             assert map_data(content, 'methane-plumes-url') == reverse('api:v2:emissions:methane-plumes', args=['__id__']).replace('__id__', '{id}'), url
             assert map_data(content, 'methane') == on, url
             assert map_data(content, 'methane-default') == on, url
+            # The sector colors the overlay draws with, the same list emissions/meta/ serves.
+            assert json.loads(html.unescape(map_data(content, 'methane-colors'))) == COLORS, url
         for url in (self.plant.get_absolute_url(), region.get_emissions_tab_url('facilities'), reverse('emissions:sector-detail', args=['oil-gas'])):
-            assert map_data(self.client.get(url, {'year': 2023}).content.decode(), 'methane-url') == '', url
+            content = self.client.get(url, {'year': 2023}).content.decode()
+            assert map_data(content, 'methane-url') == '', url
+            # Still given the colors: the same map may show the overlay on the next page.
+            assert json.loads(html.unescape(map_data(content, 'methane-colors'))) == COLORS, url
         content = self.client.get(reverse('emissions:map'), {'methane': '0'}).content.decode()
         assert map_data(content, 'methane') == ''
         content = self.client.get(reverse('emissions:dairy-list'), {'methane': '0'}).content.decode()

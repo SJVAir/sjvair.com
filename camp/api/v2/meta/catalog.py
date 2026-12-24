@@ -212,6 +212,7 @@ STATIC_DATASETS = {
               for p in FACILITY_POLLUTANTS),
             _other('methane-emission-rate', 'Methane Emission Rate', 'kg/h', ['raw'], None),
         ],
+        meta_url=lambda: reverse('api:v2:emissions:meta'),
     ),
     'tempo': lambda: _dataset(
         'tempo', 'NASA TEMPO Satellite',

@@ -6,11 +6,14 @@ import_carbon_mapper bumps (clear_caches), the dairies pattern. The data is
 Carbon Mapper's, under its non-commercial terms: every dict leaving this
 module that reaches a page carries MethaneSource.ATTRIBUTION.
 """
+import calendar
 import datetime
 import time
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Max, Min, Q
+from django.utils import timezone
 
 from camp.apps.emissions import stats
 from camp.apps.emissions.models import MethanePlume, MethaneSource, SourceImport
@@ -121,6 +124,50 @@ def plume_rate_text(plume):
     return f'{text} kg/h'
 
 
+def recent_cutoff():
+    """Midnight Pacific, settings.METHANE_RECENT_MONTHS calendar months ago (the month's last day where that date doesn't exist)."""
+    today = timezone.localdate(timezone=settings.DEFAULT_TIMEZONE)
+    year, month = divmod(today.year * 12 + today.month - 1 - settings.METHANE_RECENT_MONTHS, 12)
+    month += 1
+    day = min(today.day, calendar.monthrange(year, month)[1])
+    return datetime.datetime(year, month, day, tzinfo=settings.DEFAULT_TIMEZONE)
+
+
+def recent_label():
+    """The window in words, for a client to show beside its map."""
+    months = settings.METHANE_RECENT_MONTHS
+    return 'Plumes seen in the last month' if months == 1 else f'Plumes seen in the last {months} months'
+
+
+def recent_features(absolute_url):
+    """
+    collection()'s features for the sources whose newest plume is inside the
+    window, for other API clients' maps. A `plume` here also has its own rate
+    (the feature's is the source's), and its image goes through
+    `absolute_url`, since a client may be on another origin. The newest plume
+    counts whether or not its image is stored: without one `image_url` is None.
+    """
+    plumes = (
+        MethanePlume.objects.filter(source__isnull=False, observed_at__gte=recent_cutoff())
+        .order_by('source_id', '-observed_at').distinct('source_id')
+    )
+    newest = {plume.source_id: plume for plume in plumes}
+    features = []
+    for source in sources().filter(pk__in=list(newest)).order_by('pk'):
+        plume = newest[source.pk]
+        item = feature(source)
+        item['properties']['plume'] = {
+            'image_url': absolute_url(plume.image.url) if plume.image else None,
+            'bbox': [round(v, 5) for v in plume.bounds_bbox],
+            'date': plume.observed_at.date().isoformat(),
+            'rate': plume.emission_kg_h,
+            'unc': plume.uncertainty_kg_h,
+            'rate_text': plume_rate_text(plume),
+        }
+        features.append(item)
+    return features
+
+
 def plume_data(plume):
     """One plume for the plumes API/popup stepper: rate, wind, the 4-corner
     bounds a MapLibre image source wants (top-left, top-right, bottom-right,
@@ -158,15 +205,19 @@ def source_plumes(source):
 # a summary. A source is shown by its own location and Carbon Mapper's sector,
 # never tied to a facility, dairy, well or operator (see MethaneSource).
 
-# The sector filter's choices: MethaneSource.Group, in this order, as the page names them.
-GROUP_OPTIONS = (
-    (MethaneSource.Group.OIL_GAS, 'Oil & gas'),
-    (MethaneSource.Group.LIVESTOCK, 'Dairies & livestock'),
+# MethaneSource.Group in display order: the name each goes by and the color
+# its sources are drawn in. The one list behind the sector filter, the
+# explorer's maps and emissions/meta/.
+GROUPS = (
+    (MethaneSource.Group.OIL_GAS, 'Oil & gas', '#0f766e'),
+    (MethaneSource.Group.LIVESTOCK, 'Dairies & livestock', '#7c3aed'),
     # The name MethaneSource.SECTORS gives both waste codes, so the filter and the rows agree.
-    (MethaneSource.Group.WASTE, 'Waste, water & recycling'),
-    (MethaneSource.Group.OTHER, 'Other'),
+    (MethaneSource.Group.WASTE, 'Waste, water & recycling', '#b45309'),
+    (MethaneSource.Group.OTHER, 'Other', '#6b7280'),
 )
+GROUP_OPTIONS = tuple((value, label) for value, label, color in GROUPS)
 GROUP_VALUES = [value for value, label in GROUP_OPTIONS]
+GROUP_COLORS = {value.value: color for value, label, color in GROUPS}
 TABLE_SORTS = ('rate', '-rate', 'sector', '-sector', 'county', '-county', 'seen', '-seen', 'last', '-last')
 DEFAULT_SORT = '-rate'
 

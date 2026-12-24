@@ -1680,7 +1680,7 @@
    "id": "emissions",
    "label": "Emissions",
    "license": "",
-   "meta_url": "",
+   "meta_url": "/api/2.0/emissions/meta/",
    "monitor_types": null,
    "places_url": "",
    "retired": null,

@@ -2,7 +2,45 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Commands
+## What this is
+
+SJVAir is a Django/PostGIS air quality monitoring platform for the San Joaquin Valley. It ingests data from multiple sensor networks, processes it through a calibration pipeline, and exposes it via a versioned REST API.
+
+Its API serves sjvair.com's own pages and explorers, the public map
+([monitor-map](https://github.com/SJVAir/monitor-map)), the
+[data dashboard](https://github.com/SJVAir/data-dashboard), the website widget and the mobile app, mostly
+through [`@sjvair/sdk`](https://github.com/SJVAir/sdk-js).
+
+## Rules
+
+- **Treat `main` as production.** A merge to `main` reaches production with the next deploy. Work on a
+  branch, and merge only through a GitHub PR with the user's explicit yes for that PR.
+- **GitHub issues:** show the user the exact comment, and any close or reopen, and wait for a yes.
+- **This repo is public.** Security details go to the coordinator, never in a commit, PR, issue or doc here.
+- **The Pesticides and Facility Emissions explorers must not change behaviour** through API work done for
+  other clients. Before changing an endpoint an explorer calls, pin its response byte for byte from the
+  code before the change.
+- **Metadata is the source of truth.** Labels, colours, scales, links and explainer text come from the
+  server. Fix a gap here rather than copying the logic into a client.
+- **No flakes** (the user, 2026-12-16: "if there was an error, fix the error"). A test that fails only
+  under load or only sometimes has a real cause: find it and fix it. Don't rerun, retry or defer it.
+  Raise a time limit only when the work is measured to need it; a limit that hides a hang is not a
+  fix. This includes CI reruns (`gh run rerun --failed`).
+- **Check before designing** (the user, 2026-12-17). Before proposing any option, read the code it
+  touches in every repo involved (other repos read-only) and say what you checked. Before stating
+  what exists, read it.
+- **Don't design around breaking another SJVAir repo** (the user, 2026-12-17). The user owns them all
+  and updates and releases them together. A new message key, option or changed signature is fine:
+  put things where they belong (map-sdk names its own presets' labels), list the change in the
+  release notes, and tell the coordinator, so the other repo adopts it in its own session.
+
+## Notes
+
+- **`docs/superpowers/`** holds past specs and plans. They're records, not current guidance: this file is
+  the source of truth where they differ.
+- **Lessons** go in this file, beside what they're about ("Testing notes", "Code notes").
+
+## Commands and checks
 
 All development runs inside Docker.
 
@@ -26,18 +64,30 @@ Tests use `camp.settings.test` which runs Huey in immediate/synchronous mode and
 
 Tests use `django.test.TestCase` with setup in the test methods or setUp and pytest-style assert statements (`assert x` instead of `self.isX()`).
 
-## Email
+### Testing notes
 
-Emails are `MarkdownEmailMessage` subclasses (`camp/utils/mail`), one per email, in each app's `emails.py`
-(subject template, `template_name`, default recipients read from settings in `__init__`). Bodies are Markdown
-templates in `camp/templates/email/`: the Markdown source is the plain-text part and its rendering in the
-branded layout is the HTML part. Wrap any user-written text in `|md_escape`; use `{% email_block %}` for
-layout Markdown can't do (side-by-side boxes); links must be absolute (`|urlify`). Call `.send()` inside
-tasks and `.schedule()` (context must pickle) from request handlers, as the contact form does. Look at them with
-`docker compose run --rm web python manage.py preview_email` (writes `tmp/emails/`; add a sample to `SAMPLES`
-in `camp/apps/contact/management/commands/preview_email.py` for each new email).
+- PRs, and pushes to `main` and `develop`, run `.github/workflows/test.yml`; check with `gh pr checks <n>`.
+  A PR can take a while to show its run. A PR into `develop` doesn't close its issue.
+- **CI failing in "Set up Docker Buildx" with a 429** is Docker Hub's rate limit, not our code. The
+  workflow stays as it is (the user, 2026-12-16).
+- **Stale planner statistics can stall a test.** Rows bulk-inserted inside a `TestCase` transaction can get
+  nested-loop plans that take minutes: autovacuum can leave a worker's test table at `reltuples=0`. Run
+  `ANALYZE` on the tables after the inserts. `-o faulthandler_timeout=N` prints every thread's stack for a
+  stuck test and lets the run go on.
+- resticus hides tracebacks: a view error is an `Http500` with no detail. Patch the view's `server_error`
+  to print the exception (`override_settings(DEBUG=True)` brings in the debug toolbar instead).
+- Bulk-created `RegionSummary` rows need a non-empty t-digest, or the open-days rollup raises "Tree is empty".
+- `TestCase` rolls back, so no signal is sent at the end: a cache bumped by a model signal needs a reset
+  fixture (`fresh_monitor_meta` in `conftest.py`).
+- Time a baseline before blaming a change: full-suite times vary several-fold with what else uses Postgres.
+- `makemigrations` and `manage.py shell` under `camp.settings.test` connect to the real `sjvair` database,
+  not a test one. Give a probe its own `DATABASE_URL`.
+- **A 200 from a meta endpoint may only show a deploy.** `hpi/3.0/meta/`, `monitors/weather/meta/`,
+  `hms/meta/`, `calheatscore/meta/` and `emissions/meta/` are built from code alone, so check a data
+  endpoint to see that an import ran (e.g. `hpi/3.0/`'s `count`). `monitors/meta/`, `regions/meta/`,
+  `forecasts/meta/`, `pesticides/meta/`, `meta/datasets/` and `meta/coverage/` read the database.
 
-## Pesticide Data Import
+### Pesticide Data Import
 
 PUR data and chemical enrichment must be imported in order. Each step depends on the previous.
 
@@ -71,24 +121,7 @@ Steps 2–4 are idempotent and safe to re-run. Re-running `import_pur` for a giv
 deletes and reimports that year's records. Run `import_comptox --phase search` first whenever
 new PUR years are added (new chemicals may appear); then re-run `equals` and `hazard`.
 
-## Healthy Places Index
-
-California Healthy Places Index 3.0 (PHASoCal), per census tract, in `camp.apps.hpi` (`HPI3`). The CSVs in
-`datafiles/hpi/` come from `scripts/hpi/convert.py`; rerun it only when PHASoCal publishes a new file.
-Import with `docker compose run --rm web python manage.py import_hpi --dry-run`, then without; it is idempotent
-(2010 from the original file, 2020 from HPI's crosswalk). API: `/api/2.0/hpi/3.0/` and
-`/api/2.0/hpi/3.0/<tract>/`, both with `?year=` (2010 or 2020, default 2020). Percentiles are 0-1 and higher means
-healthier, the opposite of CES.
-Catalog dataset `hpi` with 43 `hpi-*` entry types (ids are permanent). `camp/apps/hpi/fields.py` is the one place
-to change a field's label, texts, units or link. `GET /api/2.0/hpi/3.0/meta/` returns fields, groups, texts,
-attribution and scales keyed by entry type. Each meta field's `column` is the key of its value in a list or detail
-tract record; a field with `percentile: true` has its percentile at `<column>_p`. `GET /api/2.0/hpi/3.0/values/?field=` returns that field for every
-2020 tract, unpaginated. Meta `texts.percentile` is the overall score's sentence and `texts.field_percentile` a single field's, both with a
-`{percent}` placeholder. Meta also carries `texts.no_score_label` ("No HPI score") and a top-level `outline`
-scale (one level, the least healthy 25% of tracts, drawn as an outline) for the dashboard's Map. List, detail and values rows carry a `name` (from the Region's `namelsad` plus county;
-falls back to the tract name template).
-
-## SJVAPCD Forecast Setup
+### SJVAPCD Forecast Setup
 
 One-time setup, required per environment before the daily forecast task
 (`fetch_forecasts`) will populate Kern, Tulare, and Sequoia forecasts. Must
@@ -111,7 +144,7 @@ rather than duplicating them). Until step 2 has run, the daily
 a county — Kern, Tulare, and Sequoia rows are silently skipped (region not
 found) rather than failing.
 
-## Published Map Entry Types (DefaultCalibration fixture)
+### Published Map Entry Types (DefaultCalibration fixture)
 
 A `calibrations.DefaultCalibration` row for a (monitor type, entry type) pair is
 what makes that pair appear on the map endpoints (`current/`, `at/`, `closest/`).
@@ -132,56 +165,7 @@ fixture (blank `calibration` = default stage) and reload. This switch governs th
 pre-`dataset` default path; a deliberate change to default `current/` output must update it in the
 same change.
 
-## VOZbox PM Cleanup
-
-VOZbox carries a Plantower PMS and a Sensirion SEN5x, not a matched A/B pair,
-so PM1/PM2.5/PM10 are stored RAW under sensors `plantower` / `sensirion` with
-no processors or health checks. Environments that ingested VOZbox before that
-change (any DB with VOZbox data from before PR #269) have rows named `a`/`b`
-plus leftover CORRECTED/CLEANED/CALIBRATED PM2.5 entries, stale `LatestEntry`
-rows, and `HealthCheck` rows. One command brings the data into the new shape:
-
-```bash
-# Count what would change; writes nothing
-docker compose run --rm web python manage.py cleanup_vozbox_pm --dry-run
-
-# Do it (batched, separately-committed, progress per batch)
-docker compose run --rm web python manage.py cleanup_vozbox_pm
-
-# Ease load / scope down if needed
-docker compose run --rm web python manage.py cleanup_vozbox_pm --batch-size 2000 --sleep 0.5
-docker compose run --rm web python manage.py cleanup_vozbox_pm --monitor-id e00fce6808784ceaf209f949
-```
-
-Idempotent and resumable; re-running reports `nothing to do`. It is deliberately
-a command rather than a data migration -- the PM entry tables are large and
-shared, and a one-shot UPDATE in the deploy path would hold locks against live
-ingestion. Locally ~2.2M rows renamed in ~5 min and ~700k legacy rows removed in
-~1.5 min while ingestion was running. On Heroku run it as a one-off dyno
-(`heroku run -a <app> -- python manage.py cleanup_vozbox_pm`) after deploying and
-loading the fixture above.
-
-## BAM 1022 Mirror (staging / local dev only)
-
-Production is the only environment where BAM 1022 devices push data. Staging and
-local dev can mirror production's RAW BAM entries (and the monitors themselves,
-with matching IDs) and run them through the normal processing pipeline. Enable
-by setting `BAM_MIRROR_ENABLED=1` in the environment; leave it unset in production.
-When enabled, an hourly task (`:20`) is registered that mirrors the last 3 hours.
-The command alone defaults to the most recent hour. It reads production through
-the official `sjvair` PyPI client (SJVAir/sjvair-python).
-
-```bash
-# Backfill a specific range (timestamps are UTC unless an offset is given)
-docker compose run --rm web python manage.py mirror_bam_entries --start 2026-09-01T00:00 --end 2026-09-08T00:00
-
-# Only one monitor
-docker compose run --rm web python manage.py mirror_bam_entries --monitor-id GgeFGbo-Tjy3YYQqY0DLyA
-```
-
-Idempotent and safe to re-run.
-
-## CIMIS Weather Summaries
+### CIMIS Weather Summaries
 
 CIMIS stations get monitor summaries (hour up to year) for 11 types: `temperature`,
 `humidity`, `dewpoint`, `soiltemperature`, `windspeed`, `precipitation`, `solarradiation`,
@@ -207,13 +191,13 @@ Order for an environment: deploy, `restamp_cimis` per station, then rebuild per 
 
 ```bash
 # 1. Re-stamp (always from the station's first stored date through today, Pacific; --pause SECONDS, default 5)
-docker compose run --rm web python manage.py restamp_cimis --monitor <id> --dry-run
-docker compose run --rm web python manage.py restamp_cimis --monitor <id> [--monitor <id> ...]
+docker compose run --rm web python manage.py restamp_cimis --monitor=<id> --dry-run
+docker compose run --rm web python manage.py restamp_cimis --monitor=<id> [--monitor=<id> ...]
 
 # 2. Build the summaries (per station, from the first CIMIS date; the end is exclusive, so
 #    pass tomorrow, the Pacific date after today, to rebuild today's hours too)
 docker compose run --rm web python manage.py rebuild_summaries <first CIMIS date> <tomorrow> \
-  --monitor <id> --monitors-only
+  --monitor=<id> --monitors-only
 ```
 
 `restamp_cimis` (`camp/apps/monitors/cimis/restamp.py`) works through a station chunk by chunk,
@@ -245,28 +229,86 @@ timeout but no retries. There is no `--end`: the delete window ends at 00:00 of 
 last date, which in PST is that next day's new-style 0100 row, so a past end would delete an hour
 it never re-fetches.
 
-## Region and Location Codes
+### VOZbox PM Cleanup
 
-Regions are referenced publicly by `(type, external_id)` and locations by
-`(source, external_id)`. These codes are permanent and never reused, so imports
-**retire** rows (`retired_at`, optionally `replaced_by`) instead of deleting them.
+VOZbox carries a Plantower PMS and a Sensirion SEN5x, not a matched A/B pair,
+so PM1/PM2.5/PM10 are stored RAW under sensors `plantower` / `sensirion` with
+no processors or health checks. Environments that ingested VOZbox before that
+change (any DB with VOZbox data from before PR #269) have rows named `a`/`b`
+plus leftover CORRECTED/CLEANED/CALIBRATED PM2.5 entries, stale `LatestEntry`
+rows, and `HealthCheck` rows. One command brings the data into the new shape:
 
-- The location import keeps child-care codes when the lowest license number closes.
-- A CDP that incorporates is retired with `replaced_by` set to the new city.
-- Staff can retire and un-retire regions and locations in the admin.
-- Land use (`type=land_use`) is excluded from code lookup and the permanence promise:
-  its codes come from OBJECTID and aren't stable.
+```bash
+# Count what would change; writes nothing
+docker compose run --rm web python manage.py cleanup_vozbox_pm --dry-run
 
-Managers: `Region.all_objects` and `Location.all_objects` are unfiltered and are the
-default and base managers; `objects` is current-only. Listings and searches use
-`objects`. Anything that resolves a specific region or location from a request id or
-code uses `all_objects`, so retired ones still answer. Resticus list endpoints default
-to `_default_manager` (unfiltered), so pin listing querysets to `objects`.
+# Do it (batched, separately-committed, progress per batch)
+docker compose run --rm web python manage.py cleanup_vozbox_pm
 
-After migrating on production, run `import_forecast_zones` (the 3 custom forecast
-zones are missing there; see SJVAPCD Forecast Setup).
+# Ease load / scope down if needed
+docker compose run --rm web python manage.py cleanup_vozbox_pm --batch-size 2000 --sleep 0.5
+docker compose run --rm web python manage.py cleanup_vozbox_pm --monitor-id=e00fce6808784ceaf209f949
+```
 
-## Metadata Endpoints
+Idempotent and resumable; re-running reports `nothing to do`. It is deliberately
+a command rather than a data migration -- the PM entry tables are large and
+shared, and a one-shot UPDATE in the deploy path would hold locks against live
+ingestion. Locally ~2.2M rows renamed in ~5 min and ~700k legacy rows removed in
+~1.5 min while ingestion was running. On Heroku run it as a one-off dyno
+(`heroku run -a <app> -- python manage.py cleanup_vozbox_pm`) after deploying and
+loading the fixture above.
+
+### BAM 1022 Mirror (staging / local dev only)
+
+Production is the only environment where BAM 1022 devices push data. Staging and
+local dev can mirror production's RAW BAM entries (and the monitors themselves,
+with matching IDs) and run them through the normal processing pipeline. Enable
+by setting `BAM_MIRROR_ENABLED=1` in the environment; leave it unset in production.
+When enabled, an hourly task (`:20`) is registered that mirrors the last 3 hours.
+The command alone defaults to the most recent hour. It reads production through
+the official `sjvair` PyPI client (SJVAir/sjvair-python).
+
+```bash
+# Backfill a specific range (timestamps are UTC unless an offset is given)
+docker compose run --rm web python manage.py mirror_bam_entries --start 2026-09-01T00:00 --end 2026-09-08T00:00
+
+# Only one monitor
+docker compose run --rm web python manage.py mirror_bam_entries --monitor-id=GgeFGbo-Tjy3YYQqY0DLyA
+```
+
+Idempotent and safe to re-run.
+
+## Architecture
+
+### Core Data Model
+
+**Monitors** (`camp/apps/monitors/`) are air quality devices. The base `Monitor` model has polymorphic subclasses via Django multi-table inheritance:
+- `PurpleAir`, `AirGradient`, `AirNow`, `AQView`, `BAM`, `Methane`
+
+Each monitor subclass defines an `ENTRY_CONFIG` dict that maps entry models to configuration (sensors, allowed stages, calibration processors). This config drives the entire data pipeline.
+
+**Entries** (`camp/apps/entries/`) are time-series measurements. `BaseEntry` has subclasses per pollutant: `PM25`, `PM10`, `PM100`, `Particulates`, `Temperature`, `Humidity`, `Pressure`, `CO`, `CO2`, `NO2`, `O3`, `SO2`.
+
+Entries move through stages: `RAW → CORRECTED → CLEANED → CALIBRATED`. Each stage is produced by a processor defined in `ENTRY_CONFIG`. `LatestEntry` tracks the most recent entry per monitor/type/processor combination.
+
+**Health Checks** (`camp/apps/qaqc/`) run hourly per dual-channel monitor. `HealthCheckEvaluator` computes statistics (RPD, correlation, flatline ratio) for the two PM2.5 channels and assigns a score (0–3 / F–A). Results are stored in `HealthCheck` and linked back to the monitor via `monitor.health`.
+
+**Calibrations** (`camp/apps/calibrations/`) hold trained regression models and processors. Processors are registered classes that transform one entry stage into the next. `DefaultCalibration` maps monitor type + entry type → which processor to use.
+
+### API
+
+Two versioned REST APIs at `/api/1.0/` and `/api/2.0/`, built on `django-resticus`. Key v2 endpoints:
+
+- `GET /api/2.0/monitors/` — all monitors
+- `GET /api/2.0/monitors/{type}/closest/` — nearest monitors by lat/lon
+- `GET /api/2.0/monitors/{type}/current/` — monitors with recent healthy data. `?dataset=` as on the monitor list: `air-quality` (default; shares the default cache entry) or `weather`, which lists CIMIS stations whose type produces the entry type, with the raw default-stage reading and no `DefaultCalibration` needed. Unknown or blank is a 400. The weather URLs are not prewarmed.
+- `GET /api/2.0/monitors/{type}/at/` — monitors with data as of a historical timestamp (`?timestamp=`, `?region=`, `?bbox=`)
+- `GET /api/2.0/monitors/{id}/entries/{type}/` — paginated entry list
+- `GET /api/2.0/monitors/{id}/entries/{type}.csv` — CSV export
+
+Serializers live next to their endpoints. Filters use `resticus.filters.FilterSet`. The `MonitorSerializer.fixup` pattern is used to add dynamic extra fields (health data, type-specific fields).
+
+### Metadata Endpoints
 
 - `GET /api/2.0/meta/datasets/` is the dataset catalog. Dataset and entry-type ids are
   permanent (a rename changes only the label). A pollutant's `available` flag comes
@@ -458,6 +500,27 @@ zones are missing there; see SJVAPCD Forecast Setup).
   `type` (comma list) and `county` (slug) always filter. Cached 24 h per query string as the
   encoded body (`cache_encoded`, `cache_key_version` 4). Requests with a bbox or an area return
   the same bodies as before; only the no-area cases, 400s before, are new.
+- **Emissions meta** `emissions/meta/` is the emissions dataset's `meta_url`. It holds one key, `methane`
+  (Carbon Mapper's sources; `camp/api/v2/emissions/meta.py`): `groups` (`[{key, label, color, order}]`,
+  the sector groups; `key` is a feature's `group`, permanent), `attribution` (`{text, url, license,
+  license_url}` from `MethaneSource`; Carbon Mapper's terms need the credit on every rendering), `recent`
+  (`{months, label}`: the window `methane/recent/` covers) and `links`/`link_params`, filled as the
+  pesticide explorer links are: `source_area` (the explorer's Methane tab for 1 mile around a point; needs
+  `lat` and `lng`, from the feature's geometry) and `methane_page` (the whole Valley's; `sector` from the
+  feature's `group`). No `{id}`: a source has no page of its own. `groups` isn't a `scale`, because the
+  entry type is a rate and the groups aren't its levels. `methane.GROUPS`
+  (`camp/apps/emissions/methane.py`) is the one place for the labels and colors: the explorer's sector
+  filter reads it, and so do its maps, through `data-methane-colors`.
+- **Recent methane sources** `emissions/methane/recent/` returns `methane/geojson/`'s features for the
+  sources whose newest plume was flown in the last `METHANE_RECENT_MONTHS` months (a setting, 12; from
+  that Pacific calendar date). It exists apart from `geojson/` so the explorer's responses stay as they
+  are. A feature's `plume` is `{image_url, bbox, date, rate, unc, rate_text}`: `image_url` is absolute, or
+  `null` when no image is stored, and the rates are that plume's, while the feature's own `rate`, `unc`
+  and `rate_text` are the source's. Params as on `geojson/` (`region`, or `lat`/`lng`/`radius`, with
+  `buffer`; `sector`, repeated or a comma list), but an unknown sector is a 400. 404 before any import. Cached 24 h
+  server-side under the methane generation, origin and window start; 200s are `public, max-age=3600`,
+  errors `no-cache`. Carbon Mapper publishes late (a median of 108 days after the flight, over a year for
+  a quarter of plumes), so a new import can add sources anywhere in the window.
 - **Pesticide place** `pesticides/place/` takes the same addressing (`?region_type=&region=` or
   `?monitor=`) and returns `months` and `years` from `PesticideUseRollup`: counties by
   `county=`, other regions by the MTRS sections they touch, monitors by their ZIP. Month 0
@@ -728,7 +791,7 @@ zones are missing there; see SJVAPCD Forecast Setup).
   Idempotent. Limits:
   - A misaligned row of an unfinished period (e.g. a partial current-year row) is deleted
     and nothing replaces it until that period's scheduled rollup.
-  - `--region-type` covers current regions only; a retired region's rows need `--region <pk>`,
+  - `--region-type` covers current regions only; a retired region's rows need `--region=<pk>`,
     and `check_summary_integrity` keeps reporting them until then.
   - `--region-hours` lists an hour only when `compute_region_summary` would write a row
     (`missing_region_hours` mirrors its rules: best summary per monitor with a count, weight
@@ -738,7 +801,7 @@ zones are missing there; see SJVAPCD Forecast Setup).
 
   ```bash
   docker compose run --rm web python manage.py repair_summaries 2026-10-01 2026-11-04 \
-    --monitor <monitor-id> --region <region-pk> --region-hours --dry-run
+    --monitor=<monitor-id> --region=<region-pk> --region-hours --dry-run
   ```
 - **`check_summary_integrity`** (02:30 Pacific, 03:30 on spring-forward Sunday; read-only): logs an error (Sentry) when summary
   rows in the last 400 days are off a Pacific period start, or when hours of the previous
@@ -770,7 +833,82 @@ explicitly, via `PacificDateTimeField`. `settings.TIME_ZONE` is UTC and
 bypass the middleware and `conftest.py` activates Pacific, so wrap Pacific-date
 assertions in `timezone.override(None)`.
 
-## Data Dashboard (`/workspace/`)
+### Healthy Places Index
+
+California Healthy Places Index 3.0 (PHASoCal), per census tract, in `camp.apps.hpi` (`HPI3`). The CSVs in
+`datafiles/hpi/` come from `scripts/hpi/convert.py`; rerun it only when PHASoCal publishes a new file.
+Import with `docker compose run --rm web python manage.py import_hpi --dry-run`, then without; it is idempotent
+(2010 from the original file, 2020 from HPI's crosswalk). API: `/api/2.0/hpi/3.0/` and
+`/api/2.0/hpi/3.0/<tract>/`, both with `?year=` (2010 or 2020, default 2020). Percentiles are 0-1 and higher means
+healthier, the opposite of CES.
+Catalog dataset `hpi` with 43 `hpi-*` entry types (ids are permanent). `camp/apps/hpi/fields.py` is the one place
+to change a field's label, texts, units or link. `GET /api/2.0/hpi/3.0/meta/` returns fields, groups, texts,
+attribution and scales keyed by entry type. Each meta field's `column` is the key of its value in a list or detail
+tract record; a field with `percentile: true` has its percentile at `<column>_p`. `GET /api/2.0/hpi/3.0/values/?field=` returns that field for every
+2020 tract, unpaginated. Meta `texts.percentile` is the overall score's sentence and `texts.field_percentile` a single field's, both with a
+`{percent}` placeholder. Meta also carries `texts.no_score_label` ("No HPI score") and a top-level `outline`
+scale (one level, the least healthy 25% of tracts, drawn as an outline) for the dashboard's Map. List, detail and values rows carry a `name` (from the Region's `namelsad` plus county;
+falls back to the tract name template).
+
+### Region and Location Codes
+
+Regions are referenced publicly by `(type, external_id)` and locations by
+`(source, external_id)`. These codes are permanent and never reused, so imports
+**retire** rows (`retired_at`, optionally `replaced_by`) instead of deleting them.
+
+- The location import keeps child-care codes when the lowest license number closes.
+- A CDP that incorporates is retired with `replaced_by` set to the new city.
+- Staff can retire and un-retire regions and locations in the admin.
+- Land use (`type=land_use`) is excluded from code lookup and the permanence promise:
+  its codes come from OBJECTID and aren't stable.
+
+Managers: `Region.all_objects` and `Location.all_objects` are unfiltered and are the
+default and base managers; `objects` is current-only. Listings and searches use
+`objects`. Anything that resolves a specific region or location from a request id or
+code uses `all_objects`, so retired ones still answer. Resticus list endpoints default
+to `_default_manager` (unfiltered), so pin listing querysets to `objects`.
+
+After migrating on production, run `import_forecast_zones` (the 3 custom forecast
+zones are missing there; see SJVAPCD Forecast Setup).
+
+### Email
+
+Emails are `MarkdownEmailMessage` subclasses (`camp/utils/mail`), one per email, in each app's `emails.py`
+(subject template, `template_name`, default recipients read from settings in `__init__`). Bodies are Markdown
+templates in `camp/templates/email/`: the Markdown source is the plain-text part and its rendering in the
+branded layout is the HTML part. Wrap any user-written text in `|md_escape`; use `{% email_block %}` for
+layout Markdown can't do (side-by-side boxes); links must be absolute (`|urlify`). Call `.send()` inside
+tasks and `.schedule()` (context must pickle) from request handlers, as the contact form does. Look at them with
+`docker compose run --rm web python manage.py preview_email` (writes `tmp/emails/`; add a sample to `SAMPLES`
+in `camp/apps/contact/management/commands/preview_email.py` for each new email).
+
+### Task Queue
+
+Three Huey queues backed by Redis, each with its own worker:
+- **primary** — periodic tasks (cron) + sync work
+- **secondary** — async one-off tasks
+- **summaries** — summary rollups and backfills
+
+Task files: `camp/apps/*/tasks.py`. In tests, `MemoryHuey(immediate=True)` runs tasks inline.
+
+### Settings
+
+- `camp/settings/base.py` — main config
+- `camp/settings/test.py` — overrides for tests (sync Huey, file email, local cache)
+- `camp/settings/heroku.py` — production (S3, Memcached, SSL)
+
+Key env vars: `DATABASE_URL`, `REDIS_URL`, `PURPLEAIR_READ_KEY`, `AIRNOW_API_KEY`, `CIMIS_API_KEY`, `TWILIO_*`, `AWS_*`.
+
+### Data Science Utilities
+
+`camp/datasci/` contains stats functions (`stats.py`), series comparison (`series.py`), and linear regression (`linear.py`). All stat functions return `Optional[float]` — they return `None` instead of `NaN` for edge cases (empty series, division by zero).
+
+## Packaging
+
+Nothing here is published as a package. Heroku builds each deploy with `invoke build`, which also builds
+monitor-map's and the data dashboard's `main`; `invoke release` then migrates and syncs the static files to S3.
+
+### Data Dashboard (`/workspace/`)
 
 The data dashboard (SJVAir/data-dashboard) is built at deploy and embedded the way
 monitor-map is: `invoke build` runs `scripts/import-data-dashboard.sh`, which clones
@@ -811,59 +949,7 @@ docker compose run --rm web python manage.py seed_beta_tester
   a different URL loads it twice and the app boots twice. Don't cache-bust it to work around
   the missing `Cache-Control`.
 
-## Architecture Overview
-
-SJVAir is a Django/PostGIS air quality monitoring platform for the San Joaquin Valley. It ingests data from multiple sensor networks, processes it through a calibration pipeline, and exposes it via a versioned REST API.
-
-### Core Data Model
-
-**Monitors** (`camp/apps/monitors/`) are air quality devices. The base `Monitor` model has polymorphic subclasses via Django multi-table inheritance:
-- `PurpleAir`, `AirGradient`, `AirNow`, `AQView`, `BAM`, `Methane`
-
-Each monitor subclass defines an `ENTRY_CONFIG` dict that maps entry models to configuration (sensors, allowed stages, calibration processors). This config drives the entire data pipeline.
-
-**Entries** (`camp/apps/entries/`) are time-series measurements. `BaseEntry` has subclasses per pollutant: `PM25`, `PM10`, `PM100`, `Particulates`, `Temperature`, `Humidity`, `Pressure`, `CO`, `CO2`, `NO2`, `O3`, `SO2`.
-
-Entries move through stages: `RAW → CORRECTED → CLEANED → CALIBRATED`. Each stage is produced by a processor defined in `ENTRY_CONFIG`. `LatestEntry` tracks the most recent entry per monitor/type/processor combination.
-
-**Health Checks** (`camp/apps/qaqc/`) run hourly per dual-channel monitor. `HealthCheckEvaluator` computes statistics (RPD, correlation, flatline ratio) for the two PM2.5 channels and assigns a score (0–3 / F–A). Results are stored in `HealthCheck` and linked back to the monitor via `monitor.health`.
-
-**Calibrations** (`camp/apps/calibrations/`) hold trained regression models and processors. Processors are registered classes that transform one entry stage into the next. `DefaultCalibration` maps monitor type + entry type → which processor to use.
-
-### API
-
-Two versioned REST APIs at `/api/1.0/` and `/api/2.0/`, built on `django-resticus`. Key v2 endpoints:
-
-- `GET /api/2.0/monitors/` — all monitors
-- `GET /api/2.0/monitors/{type}/closest/` — nearest monitors by lat/lon
-- `GET /api/2.0/monitors/{type}/current/` — monitors with recent healthy data. `?dataset=` as on the monitor list: `air-quality` (default; shares the default cache entry) or `weather`, which lists CIMIS stations whose type produces the entry type, with the raw default-stage reading and no `DefaultCalibration` needed. Unknown or blank is a 400. The weather URLs are not prewarmed.
-- `GET /api/2.0/monitors/{type}/at/` — monitors with data as of a historical timestamp (`?timestamp=`, `?region=`, `?bbox=`)
-- `GET /api/2.0/monitors/{id}/entries/{type}/` — paginated entry list
-- `GET /api/2.0/monitors/{id}/entries/{type}.csv` — CSV export
-
-Serializers live next to their endpoints. Filters use `resticus.filters.FilterSet`. The `MonitorSerializer.fixup` pattern is used to add dynamic extra fields (health data, type-specific fields).
-
-### Task Queue
-
-Two Huey queues backed by Redis:
-- **primary** — periodic tasks (cron) + sync work
-- **secondary** — async one-off tasks
-
-Task files: `camp/apps/*/tasks.py`. In tests, `MemoryHuey(immediate=True)` runs tasks inline.
-
-### Settings
-
-- `camp/settings/base.py` — main config
-- `camp/settings/test.py` — overrides for tests (sync Huey, file email, local cache)
-- `camp/settings/heroku.py` — production (S3, Memcached, SSL)
-
-Key env vars: `DATABASE_URL`, `REDIS_URL`, `PURPLEAIR_READ_KEY`, `AIRNOW_API_KEY`, `CIMIS_API_KEY`, `TWILIO_*`, `AWS_*`.
-
-### Data Science Utilities
-
-`camp/datasci/` contains stats functions (`stats.py`), series comparison (`series.py`), and linear regression (`linear.py`). All stat functions return `Optional[float]` — they return `None` instead of `NaN` for edge cases (empty series, division by zero).
-
-### Key Conventions
+## Code style
 
 - **All new models use sqids** (`django_sqids`) for their external identifier — `sqid = SqidsField(alphabet=shuffle_alphabet('app.ModelName'))` alongside the default integer PK, following the pattern in `camp/apps/emissions/models/`. `SmallUUIDField` (`django-smalluuid`) only appears on legacy models predating this convention — do not use it for new models.
 - Timezone is always `America/Los_Angeles`; `camp/utils/datetime.py` has helpers
@@ -871,3 +957,31 @@ Key env vars: `DATABASE_URL`, `REDIS_URL`, `PURPLEAIR_READ_KEY`, `AIRNOW_API_KEY
 - `Monitor.supports_health_checks()` is an **instance method** — returns `True` only if this specific monitor instance supports dual-channel health checks (e.g., AirGradient requires `device == 'O-1PP'`)
 - `Monitor.health_check_queryset_filter()` is a **classmethod** — returns a dict of queryset kwargs for filtering health-check-eligible monitors of that type in bulk
 - All tests should inherit from Django's test case and use Django's fixtures system.
+
+### Code notes
+
+- `pk__in=` takes a queryset or pks; a list of model instances is a 500.
+- Conditions that must hold on the same related row of a many-to-many go in one `.filter()`.
+- A lazy sub-select runs again at each use, so "owners with no row yet" stops matching once the rows are
+  written.
+- Aware `datetime + timedelta` is wall-clock arithmetic: for N real hours, go through UTC.
+- `SmallUUID` pks render short in raw SQL parameters: pass `str(uuid.UUID(int=pk.int))` and cast `::uuid[]`.
+- Summary `resolution` values are `hour`, `day`, `month`, …; `daily` matches nothing and raises nothing.
+- `region.monitors.with_grade()` per region is slow over every tract: take the membership with
+  `values_list`, then the grades in one query.
+- **"Current" regions take two filters:** `Region.objects` drops retired ones, and `.current_vintage()`
+  drops the old census tracts, whose `retired_at` is null. A whole-type scope also needs a boundary.
+- **Caches:** raise `cache_key_version` in the same PR as a shape change on a `CachedEndpointMixin`
+  endpoint. A cache bumped by a model signal bumps in `transaction.on_commit`, or a request in between
+  stores stale rows for the cache's whole life. A cached body with lazy translations needs the language in
+  its key, and one with absolute URLs needs the origin. Use string dict keys in cached values: the debug
+  toolbar JSON-encodes them and fails on a `SmallUUID` key.
+- `BaseEntry.get_subclasses()` lists a set, so `monitors/meta/`'s `entries` order varies by process; a
+  byte-for-byte comparison has to allow for it.
+- `test_domain_scale_labels_match_catalog` makes a scale's label equal the catalog's, so change a legend's
+  title through its units. HPI meta's `texts.quartile` keys are the strings `"1"` to `"4"`.
+- Each summary rollup runs once, at its scheduled time. On an environment that isn't always up, a missed
+  run leaves a gap although raw data keeps arriving; fill it with a scoped `rebuild_summaries`. Rule that
+  out before calling missing summaries a bug.
+- With a small production server, prefer computing once at night into stored rows over computing on
+  request. Adding rows is fine; changing existing values or shapes isn't.
