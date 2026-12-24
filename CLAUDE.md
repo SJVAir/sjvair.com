@@ -86,7 +86,7 @@ Tests use `django.test.TestCase` with setup in the test methods or setUp and pyt
 - `makemigrations` and `manage.py shell` under `camp.settings.test` connect to the real `sjvair` database,
   not a test one. Give a probe its own `DATABASE_URL`.
 - **A 200 from a meta endpoint may only show a deploy.** `hpi/3.0/meta/`, `monitors/weather/meta/`,
-  `hms/meta/` and `calheatscore/meta/` are built from code alone, so check a data
+  `hms/meta/`, `calheatscore/meta/` and `emissions/meta/` are built from code alone, so check a data
   endpoint to see that an import ran (e.g. `hpi/3.0/`'s `count`). `monitors/meta/`, `regions/meta/`,
   `forecasts/meta/`, `pesticides/meta/`, `meta/datasets/` and `meta/coverage/` read the database.
 
@@ -503,6 +503,27 @@ Serializers live next to their endpoints. Filters use `resticus.filters.FilterSe
   `type` (comma list) and `county` (slug) always filter. Cached 24 h per query string as the
   encoded body (`cache_encoded`, `cache_key_version` 4). Requests with a bbox or an area return
   the same bodies as before; only the no-area cases, 400s before, are new.
+- **Emissions meta** `emissions/meta/` is the emissions dataset's `meta_url`. It holds one key, `methane`
+  (Carbon Mapper's sources; `camp/api/v2/emissions/meta.py`): `groups` (`[{key, label, color, order}]`,
+  the sector groups; `key` is a feature's `group`, permanent), `attribution` (`{text, url, license,
+  license_url}` from `MethaneSource`; Carbon Mapper's terms need the credit on every rendering), `recent`
+  (`{months, label}`: the window `methane/recent/` covers) and `links`/`link_params`, filled as the
+  pesticide explorer links are: `source_area` (the explorer's Methane tab for 1 mile around a point; needs
+  `lat` and `lng`, from the feature's geometry) and `methane_page` (the whole Valley's; `sector` from the
+  feature's `group`). No `{id}`: a source has no page of its own. `groups` isn't a `scale`, because the
+  entry type is a rate and the groups aren't its levels. `methane.GROUPS`
+  (`camp/apps/emissions/methane.py`) is the one place for the labels and colors: the explorer's sector
+  filter reads it, and so do its maps, through `data-methane-colors`.
+- **Recent methane sources** `emissions/methane/recent/` returns `methane/geojson/`'s features for the
+  sources whose newest plume was flown in the last `METHANE_RECENT_MONTHS` months (a setting, 12; from
+  that Pacific calendar date). It exists apart from `geojson/` so the explorer's responses stay as they
+  are. A feature's `plume` is `{image_url, bbox, date, rate, unc, rate_text}`: `image_url` is absolute, or
+  `null` when no image is stored, and the rates are that plume's, while the feature's own `rate`, `unc`
+  and `rate_text` are the source's. Params as on `geojson/` (`region`, or `lat`/`lng`/`radius`, with
+  `buffer`; `sector`, a comma list), but an unknown sector is a 400. 404 before any import. Cached 24 h
+  server-side under the methane generation, origin and window start; 200s are `public, max-age=3600`,
+  errors `no-cache`. Carbon Mapper publishes late (a median of 108 days after the flight, over a year for
+  a quarter of plumes), so a new import can add sources anywhere in the window.
 - **Pesticide place** `pesticides/place/` takes the same addressing (`?region_type=&region=` or
   `?monitor=`) and returns `months` and `years` from `PesticideUseRollup`: counties by
   `county=`, other regions by the MTRS sections they touch, monitors by their ZIP. Month 0
