@@ -7,6 +7,7 @@ from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from resticus.settings import api_settings
 
 from camp.apps.emissions import areas, dairies, methane, stats, wells
 from camp.apps.emissions.importers import carbonmapper
@@ -728,3 +729,69 @@ class MapAreaTests(TestCase):
         assert wide.area > exact.area and wide.contains(exact.point_on_surface)
         # A bad ?buffer= is an error, as the shared regions API's is.
         assert self.client.get(reverse('api:v2:emissions:wells-geojson'), {'region': self.fresno.sqid, 'buffer': '2'}).status_code == 400
+
+
+class MethaneExplorerPinTests(TestCase):
+    """
+    The explorer's and dairy map's methane responses, byte for byte: work for
+    other API clients must leave them alone.
+    """
+    fixtures = ['regions.yaml', 'emissions.yaml']
+
+    def setUp(self):
+        cache.clear()
+        media_root = override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+        media_root.enable()
+        self.addCleanup(media_root.disable)
+        carbonmapper.apply([row(name='near', lnglat=NEAR_BOTH), row(name='bare', lnglat=(-119.0, 35.4), sector='1B2')])
+        with patch('camp.apps.emissions.importers.carbonmapper.fetch_plume_image', return_value=SAMPLE_PNG):
+            carbonmapper.apply_plumes([plume_item(
+                plume_id='only', lnglat=NEAR_BOTH, scene_timestamp='2020-01-02T20:00:00.000Z', bounds=[-119.796, 36.726, -119.776, 36.746],
+            )])
+        self.near = MethaneSource.objects.get(source_name='near')
+        self.bare = MethaneSource.objects.get(source_name='bare')
+        self.plume = MethanePlume.objects.get()
+
+    def body(self, name, *args, **params):
+        response = self.client.get(reverse(f'api:v2:emissions:{name}', args=args), params)
+        assert response.status_code == 200 and 'Cache-Control' not in response
+        return b''.join(response.streaming_content).decode() if response.streaming else response.content.decode()
+
+    def test_geojson(self):
+        def feature(source, lnglat, group, sector, county, plume):
+            return {
+                'type': 'Feature', 'id': source.sqid, 'geometry': {'type': 'Point', 'coordinates': lnglat},
+                'properties': {
+                    'id': source.sqid, 'name': source.source_name, 'group': group, 'sector': sector,
+                    'rate': 120.5, 'unc': 40.2, 'rate_text': '120 ± 40 kg/h', 'persistence': 0.4167, 'obs': 12, 'det': 5,
+                    'county': county, 'plume': plume,
+                },
+            }
+        expected = {
+            'type': 'FeatureCollection',
+            'properties': {'sources': 2, 'imported': methane.stamp().imported_at.date().isoformat()},
+            'features': [
+                feature(self.near, [-119.786, 36.736], 'livestock', 'Dairies & livestock', 'Fresno County', {
+                    'image_url': f'/media/emissions/methane-plumes/2020/01/{self.plume.image.name.rsplit("/", 1)[1]}',
+                    'bbox': [-119.796, 36.726, -119.776, 36.746], 'date': '2020-01-02',
+                }),
+                feature(self.bare, [-119.0, 35.4], 'oil-gas', 'Oil & gas', 'Kern County', None),
+            ],
+        }
+        encode = api_settings.JSON_ENCODER().encode
+        assert self.body('methane-geojson') == encode(expected)
+        # The Methane tab's map: its sector filter ignores what it doesn't know.
+        oil_gas = encode({**expected, 'features': expected['features'][1:]})
+        assert self.body('methane-geojson', sector='oil-gas') == oil_gas
+        assert self.body('methane-geojson', sector='oil-gas,nope') == oil_gas
+
+    def test_plumes(self):
+        assert self.body('methane-plumes', self.near.sqid) == api_settings.JSON_ENCODER().encode({
+            'source': self.near.sqid,
+            'plumes': [{
+                'id': self.plume.sqid, 'observed_at': '2020-01-02T20:00:00+00:00', 'platform': 'Tanager', 'instrument': 'tan',
+                'rate': 120.5, 'uncertainty': 40.2, 'rate_text': '120 ± 40 kg/h', 'wind_speed': 2.5, 'wind_direction': 38.6,
+                'bounds': [[-119.796, 36.746], [-119.776, 36.746], [-119.776, 36.726], [-119.796, 36.726]],
+                'image_url': self.plume.image.url,
+            }],
+        })
